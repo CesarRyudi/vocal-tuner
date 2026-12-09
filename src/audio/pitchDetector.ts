@@ -34,12 +34,16 @@ const DEFAULT_OPTIONS: Required<PitchDetectionOptions> = {
  * loop produce zero heap allocations.
  */
 export class YinPitchDetector {
-  private readonly opts: Required<PitchDetectionOptions>;
+  private opts: Required<PitchDetectionOptions>;
   private centered = new Float32Array(0);
   private cmndf = new Float32Array(0);
 
   constructor(options: PitchDetectionOptions = {}) {
     this.opts = { ...DEFAULT_OPTIONS, ...options };
+  }
+
+  setOptions(options: PitchDetectionOptions): void {
+    this.opts = { ...this.opts, ...options };
   }
 
   detect(buffer: Float32Array, sampleRate: number): PitchDetectionResult {

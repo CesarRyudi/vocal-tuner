@@ -1,6 +1,6 @@
 import { frequencyToMidiFloat } from './noteMath';
 
-export type SmoothingPreset = 'normal' | 'smooth';
+export type SmoothingPreset = 'fast' | 'normal' | 'smooth';
 
 export type SignalState = 'idle' | 'active' | 'holding';
 
@@ -16,6 +16,11 @@ interface PresetParams {
 }
 
 const PRESETS: Record<SmoothingPreset, PresetParams> = {
+  fast: {
+    medianSize: 2,
+    alpha: 0.42,
+    jumpSemitones: 0.65,
+  },
   normal: {
     medianSize: 3,
     alpha: 0.3,

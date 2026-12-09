@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  INPUT_PROFILES,
+  type InputProfile,
+} from './inputProfiles';
 import { midiFloatToPitchInfo, type PitchInfo } from './noteMath';
+import { OnsetTracker } from './onsetTracker';
 import { YinPitchDetector } from './pitchDetector';
 import {
   VocalPitchSmoother,
@@ -21,9 +26,22 @@ export interface TunerError {
   message: string;
 }
 
+export interface AudioFrame {
+  timestampMs: number;
+  rms: number;
+  clarity: number;
+  rawFrequency: number | null;
+  midiFloat: number | null;
+  signalState: SignalState;
+  pitchInfo: PitchInfo | null;
+  onsetDetected: boolean;
+}
+
 export interface UseVocalTunerOptions {
   a4Hz: number;
   smoothing: SmoothingPreset;
+  inputProfile?: InputProfile;
+  onFrame?: (frame: AudioFrame) => void;
 }
 
 export interface UseVocalTunerReturn {
@@ -86,6 +104,8 @@ function normalizeRmsToLevel(rms: number): number {
 export function useVocalTuner({
   a4Hz,
   smoothing,
+  inputProfile = 'voice',
+  onFrame,
 }: UseVocalTunerOptions): UseVocalTunerReturn {
   const [status, setStatus] = useState<TunerStatus>('idle');
   const [error, setError] = useState<TunerError | null>(null);
@@ -95,6 +115,8 @@ export function useVocalTuner({
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const highPassRef = useRef<BiquadFilterNode | null>(null);
+  const lowPassRef = useRef<BiquadFilterNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const bufferRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -102,11 +124,23 @@ export function useVocalTuner({
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const isListeningRef = useRef<boolean>(false);
 
-  const detectorRef = useRef<YinPitchDetector>(new YinPitchDetector());
+  const initialConfig = INPUT_PROFILES[inputProfile];
+  const detectorRef = useRef<YinPitchDetector>(
+    new YinPitchDetector(initialConfig.detector),
+  );
   const smootherRef = useRef<VocalPitchSmoother>(
     new VocalPitchSmoother({ a4Hz, preset: smoothing }),
   );
+  const onsetRef = useRef<OnsetTracker>(
+    new OnsetTracker({ minRms: initialConfig.detector.minRms }),
+  );
   const a4Ref = useRef(a4Hz);
+  const profileRef = useRef<InputProfile>(inputProfile);
+  const onFrameRef = useRef(onFrame);
+
+  useEffect(() => {
+    onFrameRef.current = onFrame;
+  }, [onFrame]);
 
   useEffect(() => {
     a4Ref.current = a4Hz;
@@ -116,6 +150,26 @@ export function useVocalTuner({
   useEffect(() => {
     smootherRef.current.setPreset(smoothing);
   }, [smoothing]);
+
+  useEffect(() => {
+    profileRef.current = inputProfile;
+    const cfg = INPUT_PROFILES[inputProfile];
+    detectorRef.current.setOptions(cfg.detector);
+    onsetRef.current = new OnsetTracker({ minRms: cfg.detector.minRms });
+
+    if (highPassRef.current && audioCtxRef.current) {
+      highPassRef.current.frequency.setValueAtTime(
+        cfg.highPassHz,
+        audioCtxRef.current.currentTime,
+      );
+    }
+    if (lowPassRef.current && audioCtxRef.current) {
+      lowPassRef.current.frequency.setValueAtTime(
+        cfg.lowPassHz,
+        audioCtxRef.current.currentTime,
+      );
+    }
+  }, [inputProfile]);
 
   const acquireWakeLock = useCallback(async () => {
     try {
@@ -156,6 +210,8 @@ export function useVocalTuner({
     }
 
     analyserRef.current = null;
+    highPassRef.current = null;
+    lowPassRef.current = null;
 
     if (audioCtxRef.current) {
       const ctx = audioCtxRef.current;
@@ -164,6 +220,7 @@ export function useVocalTuner({
     }
 
     smootherRef.current.reset();
+    onsetRef.current.reset();
     void releaseWakeLock();
   }, [releaseWakeLock]);
 
@@ -221,17 +278,17 @@ export function useVocalTuner({
         },
       });
 
+      const cfg = INPUT_PROFILES[profileRef.current];
       const source = audioCtx.createMediaStreamSource(stream);
 
-      // Vocal bandpass: removes low rumble (<65Hz) and sharp sibilants (>1600Hz)
       const highPass = audioCtx.createBiquadFilter();
       highPass.type = 'highpass';
-      highPass.frequency.value = 65;
+      highPass.frequency.value = cfg.highPassHz;
       highPass.Q.value = 0.707;
 
       const lowPass = audioCtx.createBiquadFilter();
       lowPass.type = 'lowpass';
-      lowPass.frequency.value = 1600;
+      lowPass.frequency.value = cfg.lowPassHz;
       lowPass.Q.value = 0.707;
 
       const analyser = audioCtx.createAnalyser();
@@ -245,10 +302,13 @@ export function useVocalTuner({
       audioCtxRef.current = audioCtx;
       streamRef.current = stream;
       analyserRef.current = analyser;
+      highPassRef.current = highPass;
+      lowPassRef.current = lowPass;
       bufferRef.current = new Float32Array(new ArrayBuffer(FFT_SIZE * 4));
       lastAnalysisRef.current = 0;
       isListeningRef.current = true;
       smootherRef.current.reset();
+      onsetRef.current.reset();
 
       setStatus('listening');
       void acquireWakeLock();
@@ -272,14 +332,27 @@ export function useVocalTuner({
           const level = normalizeRmsToLevel(result.rms);
           setInputLevel((prev) => prev * 0.55 + level * 0.45);
 
+          const onsetDetected = onsetRef.current.update(result.rms, now);
           const smoothed = smootherRef.current.update(result.frequency, now);
           setSignalState(smoothed.state);
 
-          if (smoothed.midiFloat !== null) {
-            setPitchInfo(midiFloatToPitchInfo(smoothed.midiFloat, a4Ref.current));
-          } else {
-            setPitchInfo(null);
-          }
+          const nextPitchInfo =
+            smoothed.midiFloat !== null
+              ? midiFloatToPitchInfo(smoothed.midiFloat, a4Ref.current)
+              : null;
+
+          setPitchInfo(nextPitchInfo);
+
+          onFrameRef.current?.({
+            timestampMs: now,
+            rms: result.rms,
+            clarity: result.clarity,
+            rawFrequency: result.frequency,
+            midiFloat: smoothed.midiFloat,
+            signalState: smoothed.state,
+            pitchInfo: nextPitchInfo,
+            onsetDetected,
+          });
         }
 
         rafRef.current = requestAnimationFrame(tick);

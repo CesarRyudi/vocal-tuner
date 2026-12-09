@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { INPUT_PROFILES, type InputProfile } from '../audio/inputProfiles';
 import type { NotationMode } from '../audio/noteMath';
 import type { SmoothingPreset } from '../audio/pitchSmoother';
 
 interface TopBarProps {
   isListening: boolean;
+  inputProfile: InputProfile;
+  onToggleInputProfile: () => void;
   notation: NotationMode;
   onToggleNotation: () => void;
   smoothing: SmoothingPreset;
@@ -17,6 +20,8 @@ const MAX_A4 = 450;
 
 export function TopBar({
   isListening,
+  inputProfile,
+  onToggleInputProfile,
   notation,
   onToggleNotation,
   smoothing,
@@ -41,6 +46,8 @@ export function TopBar({
     return () => document.removeEventListener('pointerdown', handleOutside);
   }, [popoverOpen]);
 
+  const profileConfig = INPUT_PROFILES[inputProfile];
+
   return (
     <header className="top-bar" ref={popoverRef}>
       <div className="brand">
@@ -48,10 +55,20 @@ export function TopBar({
           className={`brand-dot ${isListening ? 'listening' : ''}`}
           aria-hidden="true"
         />
-        <span>Afinador Vocal</span>
+        <span>Afinador</span>
       </div>
 
       <div className="top-controls">
+        <button
+          type="button"
+          className={`chip-btn ${inputProfile === 'instrument' ? 'active-alt' : ''}`}
+          onClick={onToggleInputProfile}
+          aria-label="Alternar perfil entre Voz e Instrumento"
+          title={`Perfil de captação: ${profileConfig.label}`}
+        >
+          {profileConfig.shortLabel}
+        </button>
+
         <button
           type="button"
           className={`chip-btn ${notation === 'solfege' ? 'active' : ''}`}
@@ -62,15 +79,17 @@ export function TopBar({
           {notation === 'letter' ? 'C D E' : 'Dó Ré'}
         </button>
 
-        <button
-          type="button"
-          className={`chip-btn ${smoothing === 'smooth' ? 'active' : ''}`}
-          onClick={onToggleSmoothing}
-          aria-label="Alternar suavização para vibrato"
-          title="Modo de suavização para vibrato"
-        >
-          {smoothing === 'smooth' ? 'Vibrato' : 'Normal'}
-        </button>
+        {inputProfile === 'voice' && (
+          <button
+            type="button"
+            className={`chip-btn ${smoothing === 'smooth' ? 'active' : ''}`}
+            onClick={onToggleSmoothing}
+            aria-label="Alternar suavização para vibrato"
+            title="Modo de suavização para vibrato"
+          >
+            {smoothing === 'smooth' ? 'Vibrato' : 'Normal'}
+          </button>
+        )}
 
         <button
           type="button"
