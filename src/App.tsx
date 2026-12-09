@@ -11,7 +11,7 @@ import {
   mergeSongProgress,
   saveRepertoire,
 } from './music/repertoireStore';
-import type { Song, SongProgress } from './music/types';
+import type { Song, SongProgress, SongTransposition } from './music/types';
 import { RepertoireSection } from './sections/RepertoireSection';
 import { PracticeSection } from './sections/PracticeSection';
 import { TunerSection } from './sections/TunerSection';
@@ -161,6 +161,18 @@ export function App() {
     },
     [],
   );
+
+  const handleUpdateTranspose = useCallback(
+    (songId: string, transpose: SongTransposition) => {
+      setRepertoire((prev) => ({
+        ...prev,
+        songs: prev.songs.map((s) =>
+          s.id === songId ? { ...s, transpose } : s,
+        ),
+      }));
+    },
+    [],
+  );
   const handleRegisterFrameListener = useCallback(
     (fn: ((frame: AudioFrame) => void) | null) => {
       frameListenerRef.current = fn;
@@ -278,6 +290,7 @@ export function App() {
             }
             onRegisterFrameListener={handleRegisterFrameListener}
             onUpdateProgress={handleUpdateProgress}
+            onUpdateTranspose={handleUpdateTranspose}
             onGoToRepertoire={() => navigate('repertoire')}
           />
         )}

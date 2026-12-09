@@ -22,6 +22,7 @@ Aplicação 100% client-side (React 19 + TypeScript + Vite 6 + Vitest) publicada
 ## 3. Repertório, Parsers & Partitura (`src/music/`)
 
 - `types.ts` & `musicTheory.ts`: modelo canônico `Song` / `SongTrack` / `ScoreNote` / `ScoreRest`, grafia sensível à armadura (`fifths`), inferência de clave (`treble`/`bass`) e quantização rítmica.
+- `transpose.ts`: transposição combinada de **Oitava** (`-2..+2` oitavas para voz masculina/feminina e instrumentos) + **Tom/Semitom** (`-11..+11` semitons, com carry automático de oitava), recalculando armadura pelo Ciclo de Quintas (`[-5, +6]`), grafia enarmônica das notas, extensão resultante e persistência por música.
 - `midiParser.ts`: parser binário SMF 0/1 com multi-faixa, descarte automático de canal 10 (percussão), extração de melodia principal em acordes (nota mais aguda) e leitura de andamento, compasso, tonalidade e letras.
 - `musicXmlParser.ts`, `xmlLite.ts` & `mxlUnzip.ts`: parser MusicXML (`.musicxml`/`.xml`) + descompactador ZIP nativo de `.mxl` via `DecompressionStream('deflate-raw')`, preservando claves, acidentes, ligaduras (`<tie>`), pausas, partes e letras.
 - `repertoireStore.ts` & `builtinSongs.ts`: persistência de músicas importadas e progresso por música em `localStorage`, mais 3 peças-exemplo embutidas.

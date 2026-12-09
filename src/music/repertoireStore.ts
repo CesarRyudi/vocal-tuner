@@ -1,11 +1,12 @@
 import { BUILTIN_SONGS } from './builtinSongs';
-import type { Song, SongProgress } from './types';
+import type { Song, SongProgress, SongTransposition } from './types';
 
 const REPERTOIRE_KEY = 'vocal-tuner-repertoire-v1';
 
 interface StoredRepertoire {
   userSongs: Song[];
   builtinProgress: Record<string, SongProgress>;
+  builtinTranspose: Record<string, SongTransposition>;
   activeSongId: string | null;
 }
 
@@ -13,7 +14,12 @@ function readStorage(): StoredRepertoire {
   try {
     const raw = localStorage.getItem(REPERTOIRE_KEY);
     if (!raw) {
-      return { userSongs: [], builtinProgress: {}, activeSongId: null };
+      return {
+        userSongs: [],
+        builtinProgress: {},
+        builtinTranspose: {},
+        activeSongId: null,
+      };
     }
     const parsed = JSON.parse(raw) as Partial<StoredRepertoire>;
     return {
@@ -22,11 +28,20 @@ function readStorage(): StoredRepertoire {
         parsed.builtinProgress && typeof parsed.builtinProgress === 'object'
           ? parsed.builtinProgress
           : {},
+      builtinTranspose:
+        parsed.builtinTranspose && typeof parsed.builtinTranspose === 'object'
+          ? parsed.builtinTranspose
+          : {},
       activeSongId:
         typeof parsed.activeSongId === 'string' ? parsed.activeSongId : null,
     };
   } catch {
-    return { userSongs: [], builtinProgress: {}, activeSongId: null };
+    return {
+      userSongs: [],
+      builtinProgress: {},
+      builtinTranspose: {},
+      activeSongId: null,
+    };
   }
 }
 
@@ -40,12 +55,13 @@ function writeStorage(data: StoredRepertoire): void {
 
 export function loadRepertoire(): { songs: Song[]; activeSongId: string } {
   const stored = readStorage();
-  const builtinsWithProgress = BUILTIN_SONGS.map((song) => ({
+  const builtinsWithState = BUILTIN_SONGS.map((song) => ({
     ...song,
     progress: stored.builtinProgress[song.id] ?? song.progress,
+    transpose: stored.builtinTranspose[song.id] ?? song.transpose,
   }));
 
-  const songs = [...stored.userSongs, ...builtinsWithProgress];
+  const songs = [...stored.userSongs, ...builtinsWithState];
   const validActive =
     stored.activeSongId && songs.some((s) => s.id === stored.activeSongId)
       ? stored.activeSongId
@@ -57,12 +73,15 @@ export function loadRepertoire(): { songs: Song[]; activeSongId: string } {
 export function saveRepertoire(songs: Song[], activeSongId: string): void {
   const userSongs = songs.filter((s) => s.sourceFormat !== 'builtin');
   const builtinProgress: Record<string, SongProgress> = {};
+  const builtinTranspose: Record<string, SongTransposition> = {};
+
   for (const s of songs) {
-    if (s.sourceFormat === 'builtin' && s.progress) {
-      builtinProgress[s.id] = s.progress;
+    if (s.sourceFormat === 'builtin') {
+      if (s.progress) builtinProgress[s.id] = s.progress;
+      if (s.transpose) builtinTranspose[s.id] = s.transpose;
     }
   }
-  writeStorage({ userSongs, builtinProgress, activeSongId });
+  writeStorage({ userSongs, builtinProgress, builtinTranspose, activeSongId });
 }
 
 export function mergeSongProgress(

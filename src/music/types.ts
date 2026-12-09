@@ -63,6 +63,13 @@ export interface SongProgress {
   lastPracticedAt?: number;
 }
 
+export interface SongTransposition {
+  /** Octave shift (-2 .. +2), essential for male/female vocal ranges and transposing instruments. */
+  octaveShift: number;
+  /** Fine key shift in semitones (-11 .. +11; 2 semitones = 1 whole tone). */
+  semitoneShift: number;
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -78,4 +85,5 @@ export interface Song {
   totalMeasures: number;
   createdAt: number;
   progress?: SongProgress;
+  transpose?: SongTransposition;
 }

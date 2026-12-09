@@ -3,6 +3,12 @@ import { formatMidiNote, type NotationMode } from '../audio/noteMath';
 import { sharedSynth } from '../audio/synthEngine';
 import { importMusicFile } from '../music/importSong';
 import { formatKeySignatureName, getActiveTrack } from '../music/musicTheory';
+import {
+  DEFAULT_TRANSPOSITION,
+  formatTranspositionBadge,
+  totalTranspositionSemitones,
+  transposeKeyFifths,
+} from '../music/transpose';
 import type { Song } from '../music/types';
 
 interface RepertoireSectionProps {
@@ -74,10 +80,13 @@ export function RepertoireSection({
     }
 
     const track = getActiveTrack(song);
+    const totalShift = totalTranspositionSemitones(
+      song.transpose ?? DEFAULT_TRANSPOSITION,
+    );
     const secPerBeat = 60 / Math.max(30, song.bpm);
     const previewNotes = track.notes.slice(0, 48).map((n) => ({
       index: n.index,
-      midi: n.midi,
+      midi: n.midi + totalShift,
       startSec: n.startBeat * secPerBeat,
       durationSec: n.durationBeats * secPerBeat,
     }));
@@ -96,9 +105,16 @@ export function RepertoireSection({
     const track = getActiveTrack(song);
     const isSelected = song.id === activeSongId;
     const isPlaying = playingSongId === song.id;
-    const minNote = formatMidiNote(track.minMidi, notation).full;
-    const maxNote = formatMidiNote(track.maxMidi, notation).full;
-    const keyName = formatKeySignatureName(song.keySignatureFifths, notation);
+    const transpose = song.transpose ?? DEFAULT_TRANSPOSITION;
+    const totalShift = totalTranspositionSemitones(transpose);
+    const transposeBadge = formatTranspositionBadge(transpose);
+    const minNote = formatMidiNote(track.minMidi + totalShift, notation).full;
+    const maxNote = formatMidiNote(track.maxMidi + totalShift, notation).full;
+    const effectiveFifths = transposeKeyFifths(
+      song.keySignatureFifths,
+      transpose.semitoneShift,
+    );
+    const keyName = formatKeySignatureName(effectiveFifths, notation);
     const badgeLabel =
       song.sourceFormat === 'musicxml'
         ? 'MusicXML'
@@ -157,6 +173,9 @@ export function RepertoireSection({
           <span className="meta-pill mono">
             {minNote}–{maxNote}
           </span>
+          {transposeBadge && (
+            <span className="meta-pill transpose-pill">{transposeBadge}</span>
+          )}
         </div>
 
         {song.tracks.length > 1 && (
