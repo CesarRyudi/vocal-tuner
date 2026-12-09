@@ -26,14 +26,11 @@ export function ChromaticRibbon({ pitchInfo, notation }: ChromaticRibbonProps) {
   const isActive = pitchInfo !== null;
 
   return (
-    <section
-      className="ribbon-card"
-      aria-label="Escala cromática"
-      role="img"
-    >
+    <section className="ribbon-card" aria-label="Escala cromática" role="img">
       <div className="ribbon-labels">
-        <span>♭ Grave / Abaixo</span>
-        <span>Agudo / Acima ♯</span>
+        <span>← Mais grave</span>
+        <span>Escala cromática</span>
+        <span>Mais agudo →</span>
       </div>
 
       <div className="ribbon-viewport">

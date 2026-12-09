@@ -8,16 +8,19 @@
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
 
+  /* Semantic pitch direction colors (unmistakable at a glance) */
   --in-tune: #34d399;
-  --in-tune-glow: rgba(52, 211, 153, 0.22);
-  --close: #fbbf24;
-  --close-glow: rgba(251, 191, 36, 0.18);
-  --far: #fb7185;
-  --far-glow: rgba(251, 113, 133, 0.2);
-  --idle-glow: rgba(56, 189, 248, 0.08);
+  --in-tune-glow: rgba(52, 211, 153, 0.24);
+  --flat: #38bdf8;
+  --flat-glow: rgba(56, 189, 248, 0.24);
+  --sharp-close: #fb923c;
+  --sharp-far: #fb7185;
+  --sharp-glow: rgba(251, 113, 133, 0.24);
+  --idle-glow: rgba(148, 163, 184, 0.08);
 
   --accent: var(--text-muted);
   --ambient: var(--idle-glow);
+  --ambient-x: 50%;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     sans-serif;
@@ -64,45 +67,54 @@ button {
   height: 100dvh;
   max-width: 520px;
   margin: 0 auto;
-  padding-top: max(12px, env(safe-area-inset-top));
-  padding-bottom: max(18px, env(safe-area-inset-bottom));
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
   padding-left: max(16px, env(safe-area-inset-left));
   padding-right: max(16px, env(safe-area-inset-right));
   isolation: isolate;
 }
 
-.tuner-shell[data-zone='in-tune'] {
+.tuner-shell[data-direction='in-tune'] {
   --accent: var(--in-tune);
   --ambient: var(--in-tune-glow);
+  --ambient-x: 50%;
 }
 
-.tuner-shell[data-zone='close'] {
-  --accent: var(--close);
-  --ambient: var(--close-glow);
+.tuner-shell[data-direction='flat'] {
+  --accent: var(--flat);
+  --ambient: var(--flat-glow);
+  --ambient-x: 24%;
 }
 
-.tuner-shell[data-zone='far'] {
-  --accent: var(--far);
-  --ambient: var(--far-glow);
+.tuner-shell[data-direction='sharp'] {
+  --accent: var(--sharp-close);
+  --ambient: rgba(251, 146, 60, 0.22);
+  --ambient-x: 76%;
 }
 
-.tuner-shell[data-zone='idle'] {
+.tuner-shell[data-direction='sharp'][data-zone='far'] {
+  --accent: var(--sharp-far);
+  --ambient: var(--sharp-glow);
+}
+
+.tuner-shell[data-direction='idle'] {
   --accent: var(--text-muted);
   --ambient: var(--idle-glow);
+  --ambient-x: 50%;
 }
 
-/* Soft ambient radial backdrop reacting to pitch accuracy */
+/* Directional ambient radial backdrop: blue-left when flat, emerald-center when tuned, coral-right when sharp */
 .tuner-ambient {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: -1;
   background: radial-gradient(
-    circle at 50% 34%,
+    circle at var(--ambient-x) 30%,
     var(--ambient) 0%,
-    rgba(9, 11, 16, 0) 62%
+    rgba(9, 11, 16, 0) 60%
   );
-  transition: background 240ms ease;
+  transition: background 180ms ease;
 }
 
 /* Top Bar */
@@ -112,7 +124,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 44px;
+  min-height: 40px;
   z-index: 20;
 }
 
@@ -120,7 +132,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -158,12 +170,12 @@ button {
 }
 
 .chip-btn {
-  height: 34px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: 999px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-secondary);
   display: inline-flex;
@@ -190,7 +202,7 @@ button {
 /* A4 Calibration Popover */
 .a4-popover {
   position: absolute;
-  top: 48px;
+  top: 44px;
   right: 0;
   background: #121722;
   border: 1px solid var(--border-strong);
@@ -256,11 +268,11 @@ button {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: clamp(16px, 3.2vh, 28px);
+  gap: clamp(10px, 2vh, 18px);
   min-height: 0;
 }
 
-/* Hero Note Display */
+/* Hero Note Display with flanking flat/sharp cues */
 .note-display {
   display: flex;
   flex-direction: column;
@@ -274,40 +286,100 @@ button {
   opacity: 0.48;
 }
 
+.note-stage-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+}
+
+.side-cue {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.2;
+  transform: scale(0.94);
+  transition: opacity 120ms ease, transform 120ms ease, color 120ms ease;
+}
+
+.side-cue.flat {
+  justify-self: end;
+  padding-right: 4px;
+  color: var(--flat);
+}
+
+.side-cue.sharp {
+  justify-self: start;
+  padding-left: 4px;
+  color: var(--sharp-close);
+}
+
+.side-cue.sharp.strong {
+  color: var(--sharp-far);
+}
+
+.side-cue.active {
+  opacity: 1;
+  transform: scale(1.04);
+}
+
+.side-cue-arrows {
+  font-size: clamp(2rem, 8vw, 2.8rem);
+  font-weight: 800;
+  line-height: 0.85;
+}
+
+.side-cue-text {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .note-hero-row {
   display: flex;
   align-items: baseline;
   justify-content: center;
   line-height: 1;
-  min-height: clamp(86px, 14vh, 130px);
+  min-height: clamp(74px, 12vh, 112px);
 }
 
 .note-letter {
-  font-size: clamp(4.6rem, 20vw, 6.8rem);
+  font-size: clamp(4.2rem, 18vw, 6.2rem);
   font-weight: 800;
   letter-spacing: -0.04em;
   color: var(--text-primary);
-  transition: color 140ms ease, text-shadow 140ms ease;
+  transition: color 130ms ease, text-shadow 130ms ease;
 }
 
 .note-display.solfege .note-letter {
-  font-size: clamp(3.8rem, 16vw, 5.6rem);
+  font-size: clamp(3.4rem, 14vw, 5rem);
 }
 
-.note-display[data-zone='in-tune'] .note-letter {
+.note-display[data-direction='in-tune'] .note-letter {
   color: var(--in-tune);
-  text-shadow: 0 0 32px rgba(52, 211, 153, 0.32);
+  text-shadow: 0 0 32px rgba(52, 211, 153, 0.35);
 }
 
-.note-display[data-zone='close'] .note-letter {
-  color: var(--close);
+.note-display[data-direction='flat'] .note-letter {
+  color: var(--flat);
+  text-shadow: 0 0 26px rgba(56, 189, 248, 0.28);
 }
 
-.note-display[data-zone='far'] .note-letter {
-  color: var(--far);
+.note-display[data-direction='sharp'] .note-letter {
+  color: var(--sharp-close);
+  text-shadow: 0 0 26px rgba(251, 146, 60, 0.28);
 }
 
-.note-display[data-zone='idle'] .note-letter {
+.note-display[data-direction='sharp'][data-zone='far'] .note-letter {
+  color: var(--sharp-far);
+  text-shadow: 0 0 26px rgba(251, 113, 133, 0.3);
+}
+
+.note-display[data-direction='idle'] .note-letter {
   color: rgba(148, 163, 184, 0.3);
 }
 
@@ -317,11 +389,11 @@ button {
   align-items: flex-start;
   justify-content: space-between;
   margin-left: 4px;
-  gap: 6px;
+  gap: 4px;
 }
 
 .note-accidental {
-  font-size: clamp(1.8rem, 7vw, 2.5rem);
+  font-size: clamp(1.6rem, 6vw, 2.2rem);
   font-weight: 700;
   line-height: 1;
   color: var(--accent);
@@ -330,47 +402,19 @@ button {
 
 .note-octave {
   font-family: var(--font-mono);
-  font-size: clamp(1.3rem, 5vw, 1.8rem);
+  font-size: clamp(1.2rem, 4.5vw, 1.6rem);
   font-weight: 600;
   line-height: 1;
   color: var(--text-secondary);
 }
 
-/* Direction & Cents strip */
-.direction-strip {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  max-width: 340px;
-}
-
-.dir-indicator {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: rgba(148, 163, 184, 0.28);
-  transition: color 120ms ease, transform 120ms ease;
+/* Crystal-clear action pill: "↑ SUBA O TOM · -16 ¢" / "✓ AFINADO · 0 ¢" / "+16 ¢ · DESÇA O TOM ↓" */
+.action-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-
-.dir-indicator.left {
-  justify-content: flex-end;
-}
-
-.dir-indicator.right {
-  justify-content: flex-start;
-}
-
-.dir-indicator.active {
-  color: var(--accent);
-}
-
-.cents-pill {
-  min-width: 96px;
-  padding: 5px 12px;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 16px;
   border-radius: 999px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -378,48 +422,225 @@ button {
   font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
   font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-secondary);
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
 }
 
-.note-display[data-zone='in-tune'] .cents-pill {
-  background: rgba(52, 211, 153, 0.14);
-  border-color: rgba(52, 211, 153, 0.4);
+.note-display[data-direction='in-tune'] .action-pill {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
   color: var(--in-tune);
 }
 
-.note-display[data-zone='close'] .cents-pill {
-  border-color: rgba(251, 191, 36, 0.35);
-  color: var(--close);
+.note-display[data-direction='flat'] .action-pill {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.42);
+  color: var(--flat);
 }
 
-.note-display[data-zone='far'] .cents-pill {
-  border-color: rgba(251, 113, 133, 0.35);
-  color: var(--far);
+.note-display[data-direction='sharp'] .action-pill {
+  background: rgba(251, 146, 60, 0.14);
+  border-color: rgba(251, 146, 60, 0.42);
+  color: var(--sharp-close);
 }
 
-.status-hint {
-  font-size: 0.84rem;
+.note-display[data-direction='sharp'][data-zone='far'] .action-pill {
+  background: rgba(251, 113, 133, 0.15);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: var(--sharp-far);
+}
+
+/* Dedicated Precision Deviation Meter (Fixed target center, voice moves left/right) */
+.meter-card {
+  width: 100%;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 220ms ease, border-color 150ms ease;
+}
+
+.meter-card.holding {
+  opacity: 0.5;
+}
+
+.meter-card[data-direction='in-tune'] {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.meter-card[data-direction='flat'] {
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.meter-card[data-direction='sharp'] {
+  border-color: rgba(251, 146, 60, 0.28);
+}
+
+.meter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.meter-side {
   color: var(--text-muted);
-  min-height: 20px;
+  transition: color 120ms ease;
 }
 
-/* Chromatic Sliding Ribbon */
+.meter-side.flat.active {
+  color: var(--flat);
+}
+
+.meter-side.sharp.active {
+  color: var(--accent);
+}
+
+.meter-center-label {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.meter-center-label.active {
+  color: var(--in-tune);
+  background: rgba(52, 211, 153, 0.16);
+}
+
+.precision-bar {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.precision-sweetspot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(52, 211, 153, 0.14);
+  border-left: 1px dashed rgba(52, 211, 153, 0.38);
+  border-right: 1px dashed rgba(52, 211, 153, 0.38);
+  transition: background 120ms ease;
+}
+
+.precision-sweetspot.locked {
+  background: rgba(52, 211, 153, 0.28);
+}
+
+.precision-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.precision-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(148, 163, 184, 0.25);
+}
+
+.precision-tick.minor {
+  height: 8px;
+}
+
+.precision-tick.major {
+  height: 14px;
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.precision-tick.zero {
+  height: 100%;
+  width: 2px;
+  background: rgba(52, 211, 153, 0.5);
+}
+
+.precision-fill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 6px;
+  background: var(--accent);
+  opacity: 0.38;
+  transition: background 120ms ease;
+}
+
+.precision-zero-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(248, 250, 252, 0.45);
+  pointer-events: none;
+}
+
+.precision-puck {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 26px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%) scale(0.7);
+  background: var(--text-primary);
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 0 14px var(--ambient);
+  opacity: 0;
+  transition: opacity 140ms ease, border-color 120ms ease, transform 140ms ease;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.precision-puck.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.precision-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+/* Chromatic Sliding Ribbon (compact companion view of neighboring notes) */
 .ribbon-card {
   position: relative;
   width: 100%;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.025);
   border: 1px solid var(--border);
-  padding: 12px 0 14px;
+  padding: 9px 0 10px;
   overflow: hidden;
 }
 
 .ribbon-labels {
   display: flex;
   justify-content: space-between;
-  padding: 0 14px 6px;
-  font-size: 0.7rem;
+  padding: 0 14px 4px;
+  font-size: 0.65rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -429,7 +650,7 @@ button {
 .ribbon-viewport {
   position: relative;
   width: 100%;
-  height: 82px;
+  height: 60px;
   overflow: hidden;
   -webkit-mask-image: linear-gradient(
     to right,
@@ -447,10 +668,9 @@ button {
   );
 }
 
-/* Target +/-8 cents green sweet-spot band in the exact center */
 .ribbon-sweetspot {
   position: absolute;
-  top: 28px;
+  top: 24px;
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
@@ -461,17 +681,16 @@ button {
   z-index: 2;
 }
 
-/* Fixed Center Needle */
 .ribbon-needle {
   position: absolute;
-  top: 22px;
+  top: 20px;
   bottom: 0;
   left: 50%;
   width: 2.5px;
   transform: translateX(-50%);
   border-radius: 999px;
   background: var(--accent);
-  box-shadow: 0 0 12px var(--ambient);
+  box-shadow: 0 0 10px var(--ambient);
   pointer-events: none;
   z-index: 4;
   transition: background 120ms ease;
@@ -483,12 +702,11 @@ button {
   top: -5px;
   left: 50%;
   transform: translateX(-50%);
-  border-left: 5px solid transparent;
-  border-right: 5px solid transparent;
-  border-top: 6px solid var(--accent);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--accent);
 }
 
-/* Moving Chromatic Track */
 .ribbon-track {
   position: relative;
   width: 100%;
@@ -508,10 +726,10 @@ button {
 }
 
 .ribbon-note-label {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 700;
   color: var(--text-muted);
-  height: 24px;
+  height: 22px;
   display: flex;
   align-items: center;
   white-space: nowrap;
@@ -520,7 +738,7 @@ button {
 
 .ribbon-note-label.nearest {
   color: var(--text-primary);
-  transform: scale(1.1);
+  transform: scale(1.08);
 }
 
 .ribbon-note-label.nearest.in-tune {
@@ -544,14 +762,14 @@ button {
   bottom: 0;
   transform: translateX(-50%);
   width: 1.5px;
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.22);
   border-radius: 2px;
 }
 
 .ribbon-tick.major {
-  height: 36px;
+  height: 26px;
   width: 2px;
-  background: rgba(248, 250, 252, 0.52);
+  background: rgba(248, 250, 252, 0.5);
 }
 
 .ribbon-tick.major.nearest {
@@ -559,21 +777,21 @@ button {
 }
 
 .ribbon-tick.half {
-  height: 20px;
-  background: rgba(148, 163, 184, 0.36);
+  height: 15px;
+  background: rgba(148, 163, 184, 0.34);
 }
 
 .ribbon-tick.minor {
-  height: 11px;
+  height: 8px;
 }
 
 /* Frequency & Input Telemetry */
 .telemetry-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 18px;
+  gap: 10px;
+  padding: 12px 15px;
+  border-radius: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
 }
@@ -597,7 +815,7 @@ button {
 }
 
 .freq-label {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -607,7 +825,7 @@ button {
 .freq-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: clamp(1.3rem, 5.2vw, 1.6rem);
+  font-size: clamp(1.18rem, 4.8vw, 1.45rem);
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -619,7 +837,7 @@ button {
 .freq-target {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -631,7 +849,7 @@ button {
 }
 
 .meter-label {
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -641,7 +859,7 @@ button {
 
 .meter-track {
   flex: 1;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
   overflow: hidden;
@@ -661,18 +879,18 @@ button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding-top: 8px;
 }
 
 .error-banner {
   width: 100%;
-  padding: 10px 14px;
-  border-radius: 14px;
+  padding: 9px 12px;
+  border-radius: 12px;
   background: rgba(244, 63, 94, 0.12);
   border: 1px solid rgba(251, 113, 133, 0.35);
   color: #fecdd3;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   line-height: 1.4;
   text-align: center;
 }
@@ -680,9 +898,9 @@ button {
 .mic-btn {
   width: 100%;
   max-width: 360px;
-  height: 58px;
-  border-radius: 18px;
-  font-size: 1rem;
+  height: 54px;
+  border-radius: 16px;
+  font-size: 0.96rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -713,21 +931,38 @@ button {
 }
 
 /* Compact adjustments for short mobile viewports (e.g. iPhone SE / split screen) */
-@media (max-height: 670px) {
+@media (max-height: 700px) {
   .tuner-stage {
-    gap: 12px;
-  }
-
-  .ribbon-viewport {
-    height: 70px;
-  }
-
-  .telemetry-card {
-    padding: 10px 14px;
     gap: 8px;
   }
 
-  .mic-btn {
+  .note-hero-row {
+    min-height: 68px;
+  }
+
+  .note-letter {
+    font-size: 3.7rem;
+  }
+
+  .meter-card {
+    padding: 9px 12px 8px;
+    gap: 6px;
+  }
+
+  .precision-bar {
+    height: 30px;
+  }
+
+  .ribbon-viewport {
     height: 52px;
+  }
+
+  .telemetry-card {
+    padding: 9px 12px;
+    gap: 6px;
+  }
+
+  .mic-btn {
+    height: 48px;
   }
 }

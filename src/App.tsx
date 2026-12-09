@@ -7,6 +7,7 @@ import { FrequencyReadout } from './components/FrequencyReadout';
 import { MicControls } from './components/MicControls';
 import { NoteDisplay } from './components/NoteDisplay';
 import { TopBar } from './components/TopBar';
+import { TuningMeter } from './components/TuningMeter';
 
 const STORAGE_KEY = 'vocal-tuner-prefs-v1';
 
@@ -54,11 +55,16 @@ export function App() {
     });
 
   const isListening = status === 'listening';
-  const activeZone =
-    pitchInfo && signalState === 'active' ? pitchInfo.zone : 'idle';
+  const isActive = pitchInfo !== null && signalState === 'active';
+  const activeZone = isActive ? pitchInfo.zone : 'idle';
+  const activeDirection = isActive ? pitchInfo.direction : 'idle';
 
   return (
-    <div className="tuner-shell" data-zone={activeZone}>
+    <div
+      className="tuner-shell"
+      data-zone={activeZone}
+      data-direction={activeDirection}
+    >
       <div className="tuner-ambient" aria-hidden="true" />
 
       <TopBar
@@ -87,6 +93,12 @@ export function App() {
           signalState={signalState}
           isListening={isListening}
           notation={prefs.notation}
+        />
+
+        <TuningMeter
+          pitchInfo={pitchInfo}
+          notation={prefs.notation}
+          isHolding={signalState === 'holding'}
         />
 
         <ChromaticRibbon pitchInfo={pitchInfo} notation={prefs.notation} />

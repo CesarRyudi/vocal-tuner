@@ -21,64 +21,78 @@ export function NoteDisplay({
   const hasNote = pitchInfo !== null;
   const noteParts = hasNote ? formatMidiNote(pitchInfo.midi, notation) : null;
   const zone = hasNote ? pitchInfo.zone : 'idle';
+  const direction = hasNote ? pitchInfo.direction : 'idle';
   const roundedCents = hasNote ? Math.round(pitchInfo.cents) : 0;
 
-  const formattedCents = !hasNote
+  const isFlat = hasNote && direction === 'flat';
+  const isSharp = hasNote && direction === 'sharp';
+  const isInTune = hasNote && direction === 'in-tune';
+  const isFar = hasNote && zone === 'far';
+
+  const signedCents = !hasNote
     ? '— ¢'
     : roundedCents === 0
       ? '0 ¢'
       : `${roundedCents > 0 ? '+' : ''}${roundedCents} ¢`;
 
-  let hintText = '';
+  let actionLabel = 'Aguardando som';
   if (!isListening) {
-    hintText = 'Toque em Ativar Microfone para começar';
+    actionLabel = 'Toque em Ativar Microfone';
   } else if (!hasNote) {
-    hintText = 'Cante ou toque uma nota...';
+    actionLabel = 'Cante ou toque uma nota...';
   } else if (signalState === 'holding') {
-    hintText = 'Última nota detectada';
-  } else if (pitchInfo.direction === 'in-tune') {
-    hintText = 'Afinado';
-  } else if (pitchInfo.direction === 'flat') {
-    hintText = 'Um pouco abaixo — suba o tom';
+    actionLabel = `Última nota · ${signedCents}`;
+  } else if (isInTune) {
+    actionLabel = `✓ AFINADO · ${signedCents}`;
+  } else if (isFlat) {
+    actionLabel = `↑ SUBA O TOM · ${signedCents}`;
   } else {
-    hintText = 'Um pouco acima — desça o tom';
+    actionLabel = `${signedCents} · DESÇA O TOM ↓`;
   }
 
   return (
     <section
       className={`note-display ${signalState === 'holding' ? 'holding' : ''} ${notation}`}
       data-zone={zone}
+      data-direction={direction}
       aria-live="polite"
     >
-      <div className="note-hero-row">
-        <span className="note-letter">
-          {noteParts ? noteParts.base : '--'}
-        </span>
-        {noteParts && (
-          <span className="note-meta">
-            <span className="note-accidental">{noteParts.accidental}</span>
-            <span className="note-octave">{noteParts.octave}</span>
+      <div className="note-stage-row">
+        {/* Left Flat Indicator */}
+        <div
+          className={`side-cue flat ${isFlat ? 'active' : ''} ${isFlat && isFar ? 'strong' : ''}`}
+          aria-hidden={!isFlat}
+        >
+          <span className="side-cue-arrows">{isFlat && isFar ? '«' : '‹'}</span>
+          <span className="side-cue-text">♭ Abaixo</span>
+        </div>
+
+        {/* Center Hero Note */}
+        <div className="note-hero-row">
+          <span className="note-letter">
+            {noteParts ? noteParts.base : '--'}
           </span>
-        )}
+          {noteParts && (
+            <span className="note-meta">
+              <span className="note-accidental">{noteParts.accidental}</span>
+              <span className="note-octave">{noteParts.octave}</span>
+            </span>
+          )}
+        </div>
+
+        {/* Right Sharp Indicator */}
+        <div
+          className={`side-cue sharp ${isSharp ? 'active' : ''} ${isSharp && isFar ? 'strong' : ''}`}
+          aria-hidden={!isSharp}
+        >
+          <span className="side-cue-arrows">{isSharp && isFar ? '»' : '›'}</span>
+          <span className="side-cue-text">Acima ♯</span>
+        </div>
       </div>
 
-      <div className="direction-strip">
-        <span
-          className={`dir-indicator left ${hasNote && pitchInfo.direction === 'flat' ? 'active' : ''}`}
-        >
-          ▼ Abaixo
-        </span>
-
-        <span className="cents-pill">{formattedCents}</span>
-
-        <span
-          className={`dir-indicator right ${hasNote && pitchInfo.direction === 'sharp' ? 'active' : ''}`}
-        >
-          Acima ▲
-        </span>
+      <div className={`action-pill ${hasNote ? 'has-note' : ''}`}>
+        {actionLabel}
       </div>
-
-      <p className="status-hint">{hintText}</p>
     </section>
   );
 }
