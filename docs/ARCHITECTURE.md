@@ -19,7 +19,14 @@ Aplicação 100% client-side (React 19 + TypeScript + Vite 6) publicada como sit
 - `useVocalTuner.ts`: gerencia `AudioContext`, filtros `BiquadFilterNode`, `AnalyserNode`, Screen Wake Lock e entrega frames (~40 Hz) via callback `onFrame` para motores de prática sem latência de renderização.
 - `synthEngine.ts` (`MusicSynthEngine`): síntese Web Audio pura para audição de notas de referência, pré-escuta de trechos/músicas e cliques de metrônomo.
 
-## Camadas Planejadas (Entregas Incrementais)
+## Repertório & Parsers (`src/music/`)
 
-- `src/music/`: modelo canônico `Song`, parsers MIDI e MusicXML/MXL, motor geométrico de partitura SVG e persistência local.
+- `types.ts` & `musicTheory.ts`: modelo canônico `Song` / `SongTrack` / `ScoreNote` / `ScoreRest`, grafia por armadura de clave (`fifths`), inferência de clave (`treble`/`bass`) e quantização rítmica.
+- `midiParser.ts`: parser binário SMF 0/1 com seleção de faixa, descarte automático do canal de percussão (canal 10), extração de melodia principal em acordes (nota mais aguda) e leitura de andamento, compasso, tonalidade e letras.
+- `musicXmlParser.ts`, `xmlLite.ts` & `mxlUnzip.ts`: parser MusicXML (`.musicxml`/`.xml`) + descompactador nativo de `.mxl` (ZIP via `DecompressionStream`), preservando claves, acidentes, ligaduras (`<tie>`), pausas, partes e letras.
+- `repertoireStore.ts` & `builtinSongs.ts`: persistência em `localStorage` com progresso por música e 3 exemplos prontos para prática imediata.
+
+## Próximas Camadas
+
+- `src/music/sheetLayout.ts` & `SheetMusicView.tsx`: partitura SVG com hierarquia de opacidade e cursor ao vivo.
 - `src/practice/`: máquinas de estado puras das 3 etapas de treino com cobertura unitária no Vitest.

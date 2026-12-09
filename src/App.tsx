@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INPUT_PROFILES, type InputProfile } from './audio/inputProfiles';
 import type { NotationMode } from './audio/noteMath';
 import type { SmoothingPreset } from './audio/pitchSmoother';
@@ -6,6 +6,14 @@ import { sharedSynth } from './audio/synthEngine';
 import { type AudioFrame, useVocalTuner } from './audio/useVocalTuner';
 import { type AppSection, SectionNav } from './components/SectionNav';
 import { TopBar } from './components/TopBar';
+import { getActiveTrack } from './music/musicTheory';
+import {
+  loadRepertoire,
+  mergeSongProgress,
+  saveRepertoire,
+} from './music/repertoireStore';
+import type { Song, SongProgress } from './music/types';
+import { RepertoireSection } from './sections/RepertoireSection';
 import { TunerSection } from './sections/TunerSection';
 
 const STORAGE_KEY = 'vocal-tuner-prefs-v1';
@@ -67,6 +75,7 @@ function hashForSection(section: AppSection): string {
 export function App() {
   const [prefs, setPrefs] = useState<StoredPrefs>(loadPrefs);
   const [activeSection, setActiveSection] = useState<AppSection>(sectionFromHash);
+  const [repertoire, setRepertoire] = useState(() => loadRepertoire());
   const frameListenerRef = useRef<((frame: AudioFrame) => void) | null>(null);
 
   useEffect(() => {
@@ -76,6 +85,10 @@ export function App() {
       // Ignore storage quota / private mode issues
     }
   }, [prefs]);
+
+  useEffect(() => {
+    saveRepertoire(repertoire.songs, repertoire.activeSongId);
+  }, [repertoire]);
 
   useEffect(() => {
     const onHashChange = () => setActiveSection(sectionFromHash());
@@ -100,6 +113,63 @@ export function App() {
     }
   }, []);
 
+  const handleImportSong = useCallback((song: Song) => {
+    setRepertoire((prev) => ({
+      songs: [song, ...prev.songs],
+      activeSongId: song.id,
+    }));
+  }, []);
+
+  const handleSelectTrack = useCallback((songId: string, trackId: string) => {
+    setRepertoire((prev) => ({
+      ...prev,
+      songs: prev.songs.map((s) =>
+        s.id === songId ? { ...s, activeTrackId: trackId } : s,
+      ),
+    }));
+  }, []);
+
+  const handleDeleteSong = useCallback((songId: string) => {
+    setRepertoire((prev) => {
+      const remaining = prev.songs.filter((s) => s.id !== songId);
+      const nextActive =
+        prev.activeSongId === songId && remaining.length > 0
+          ? remaining[0].id
+          : prev.activeSongId;
+      return { songs: remaining, activeSongId: nextActive };
+    });
+  }, []);
+
+  const handlePracticeSong = useCallback(
+    (songId: string) => {
+      setRepertoire((prev) => ({ ...prev, activeSongId: songId }));
+      navigate('practice');
+    },
+    [navigate],
+  );
+
+  const handleUpdateProgress = useCallback(
+    (songId: string, patch: Partial<SongProgress>) => {
+      setRepertoire((prev) => ({
+        ...prev,
+        songs: prev.songs.map((s) =>
+          s.id === songId
+            ? { ...s, progress: mergeSongProgress(s.progress, patch) }
+            : s,
+        ),
+      }));
+    },
+    [],
+  );
+  void handleUpdateProgress;
+
+  const activeSong = useMemo(
+    () =>
+      repertoire.songs.find((s) => s.id === repertoire.activeSongId) ??
+      repertoire.songs[0],
+    [repertoire],
+  );
+
   const effectiveSmoothing: SmoothingPreset =
     prefs.inputProfile === 'instrument'
       ? INPUT_PROFILES.instrument.defaultSmoothing
@@ -123,6 +193,8 @@ export function App() {
     activeSection === 'tuner' && isActive ? pitchInfo.zone : 'idle';
   const activeDirection =
     activeSection === 'tuner' && isActive ? pitchInfo.direction : 'idle';
+
+  const activeTrack = activeSong ? getActiveTrack(activeSong) : null;
 
   return (
     <div
@@ -173,27 +245,40 @@ export function App() {
         )}
 
         {activeSection === 'repertoire' && (
-          <section className="section-placeholder-card">
-            <h2>Repertório Próprio</h2>
-            <p>
-              Importação de arquivos MIDI e MusicXML está sendo ativada nesta
-              seção.
-            </p>
-          </section>
+          <RepertoireSection
+            songs={repertoire.songs}
+            activeSongId={repertoire.activeSongId}
+            notation={prefs.notation}
+            a4Hz={prefs.a4Hz}
+            onImportSong={handleImportSong}
+            onSelectTrack={handleSelectTrack}
+            onDeleteSong={handleDeleteSong}
+            onPracticeSong={handlePracticeSong}
+          />
         )}
 
         {activeSection === 'practice' && (
           <section className="section-placeholder-card">
             <h2>Estúdio de Treino</h2>
-            <p>
-              Partitura com foco visual e treino em 3 etapas (Nota por Nota,
-              Trechos e Ritmo) disponíveis em breve.
-            </p>
+            {activeSong && activeTrack ? (
+              <p>
+                Música selecionada: <strong>{activeSong.title}</strong> (
+                {activeTrack.notes.length} notas em {activeSong.totalMeasures}{' '}
+                compassos). A partitura interativa entra na próxima entrega!
+              </p>
+            ) : (
+              <p>Selecione uma música no Repertório para começar a praticar.</p>
+            )}
           </section>
         )}
       </div>
 
-      <SectionNav activeSection={activeSection} onSelect={navigate} />
+      <SectionNav
+        activeSection={activeSection}
+        onSelect={navigate}
+        songCount={repertoire.songs.filter((s) => s.sourceFormat !== 'builtin').length}
+        hasActiveSong={Boolean(activeSong)}
+      />
     </div>
   );
 }
