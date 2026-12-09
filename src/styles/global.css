@@ -1989,3 +1989,200 @@ button {
 .streak-bar-fill.passed {
   background: var(--in-tune);
 }
+
+/* Stage 3 Rhythm & Tempo Controls, Count-In & Report Card */
+.rhythm-controls-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.rhythm-controls-row,
+.rhythm-tempo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rhythm-scope-group,
+.speed-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tempo-badge {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.tempo-badge strong {
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.sheet-wrapper {
+  position: relative;
+}
+
+.countin-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  z-index: 10;
+}
+
+.countin-caption {
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--flat);
+}
+
+.countin-number {
+  font-family: var(--font-mono);
+  font-size: 4rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text-primary);
+  text-shadow: 0 0 28px var(--flat-glow);
+}
+
+.rhythm-report-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.rhythm-report-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rhythm-report-header h3 {
+  margin: 0 0 3px;
+  font-size: 1.02rem;
+}
+
+.rhythm-report-header p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.score-badge {
+  min-width: 68px;
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 14px;
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
+
+.score-badge.great {
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: var(--in-tune);
+}
+
+.score-badge.good {
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fcd34d;
+}
+
+.score-badge.needs-work {
+  background: rgba(251, 113, 133, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.42);
+  color: #fda4af;
+}
+
+.rhythm-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.metric-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.metric-bar-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.metric-bar-head strong {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.metric-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.metric-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 300ms ease;
+}
+
+.metric-fill.pitch {
+  background: var(--in-tune);
+}
+
+.metric-fill.timing {
+  background: var(--flat);
+}
+
+.metric-fill.duration {
+  background: #a78bfa;
+}
+
+.weak-measures-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.weak-measures-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

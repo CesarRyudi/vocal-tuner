@@ -184,7 +184,7 @@ export function App() {
     frameListenerRef.current?.(frame);
   }, []);
 
-  const { status, error, signalState, pitchInfo, inputLevel, toggle } =
+  const { status, error, signalState, pitchInfo, inputLevel, start, toggle } =
     useVocalTuner({
       a4Hz: prefs.a4Hz,
       smoothing: effectiveSmoothing,
@@ -271,6 +271,7 @@ export function App() {
             micError={error}
             signalState={signalState}
             pitchInfo={pitchInfo}
+            onStartMic={start}
             onToggleMic={toggle}
             onSelectSong={(id) =>
               setRepertoire((prev) => ({ ...prev, activeSongId: id }))

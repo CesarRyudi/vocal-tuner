@@ -1,32 +1,42 @@
-# Afinador Vocal Cromático
+# Afinador Vocal & Estúdio de Prática Musical
 
-Afinador cromático **mobile-first** otimizado para canto, rodando 100% no navegador via **Web Audio API** (sem backend).
+Ferramenta interativa **mobile-first** de afinação e estudo musical para **canto e instrumentos**, rodando 100% no navegador via **Web Audio API** (sem backend).
 
-## Recursos
+## Seções do Aplicativo
 
-- **Otimizado para voz humana:** algoritmo **YIN** com interpolação parabólica (resistente a erros de oitava causados por formantes vocais), filtros passa-alta (`65 Hz`) / passa-baixa (`1600 Hz`) e desativação de `echoCancellation`/`noiseSuppression`/`autoGainControl`.
-- **Escala cromática deslizante:** régua contínua a 60fps indicando visualmente a nota mais próxima e se o som está abaixo (`♭`) ou acima (`♯`), com zona afinada de `±8 cents`.
-- **Leitura de frequência em tempo real:** frequência detectada em Hz + frequência alvo da nota + medidor de captação.
-- **Anti-vibrato e pausa de respiração:** modo **Normal** ou **Vibrato** (suavização extra) com snap rápido ao trocar de nota e *hold* breve ao respirar.
-- **Mobile-first & PWA:** viewport travado em `100dvh` com `safe-area-inset`, alternância rápida entre **`C D E`** e **`Dó Ré Mi`**, calibração `A4` (`430–450 Hz`) e **Screen Wake Lock** para manter a tela acesa enquanto pratica.
+### 1. Afinador (Home)
+- **Detecção precisa em tempo real:** algoritmo **YIN** com interpolação parabólica, zero alocações no loop e perfis calibrados para **Voz** (`60–1500 Hz`, modo Normal/Vibrato) e **Instrumento** (`40–3200 Hz`, resposta ágil).
+- **Feedback imediato:** display de nota com setas laterais (`♭ Abaixo` / `Acima ♯`), medidor centralizado de desvio (`-50¢..+50¢`), régua cromática deslizante a 60fps e calibração `A4` (`430–450 Hz`), alternância `C D E` ↔ `Dó Ré Mi` e **Screen Wake Lock**.
+
+### 2. Repertório Próprio (`#repertorio`)
+- **Importação autônoma:** arraste ou selecione arquivos **MIDI** (`.mid`, `.midi`) ou **MusicXML** (`.musicxml`, `.xml`, `.mxl` compactado).
+- **Multi-faixa/parte:** seleção da faixa vocal ou instrumental desejada, descarte automático de canal de percussão em MIDI, extração de melodia principal, prévia em áudio e persistência local no navegador.
+- **Exemplos integrados:** acompanha 3 peças prontas (*Escala de Dó Maior*, *Ode à Alegria* e *Parabéns pra Você*) para teste imediato.
+
+### 3. Estúdio de Treino (`#treino`)
+- **Partitura tradicional com foco visual:** renderização SVG em pauta de 5 linhas (Clave de Sol e Clave de Fá, armadura, compasso, linhas suplementares, acidentes, pausas e letras) com **hierarquia de opacidade** (nota alvo 100% em destaque, contexto translúcido), marcador de afinação ao vivo projetado na pauta e toque em qualquer nota para ouvir o tom.
+- **Progressão em 3 etapas sobre a mesma música:**
+  1. **Nota por Nota:** aguarda afinação correta (tolerância calibrável `±12¢` / `Padrão` / `±35¢`, transposição de oitava `-2..+2` ou `8ª Livre`), avança automaticamente no acerto, exige re-articulação em notas repetidas e bloqueia no erro até corrigir.
+  2. **Por Trechos:** isola frases sugeridas ou intervalo livre de compassos e exige acerto limpo de todas as notas em sequência (erros sustentados reiniciam o trecho até dominar a passagem).
+  3. **Tempo & Ritmo:** metrônomo com contagem de 1 compasso, andamento ajustável (`60%–100%` BPM), playhead contínuo e avaliação completa de **Afinação + Entrada (`cedo`/`no tempo`/`tarde`) + Duração**, com relatório final e atalho direto para reforçar compassos fracos na Etapa 2.
 
 ## Desenvolvimento Local
 
 ```bash
 npm install
-npm run dev      # http://localhost:4200
-npm test         # Testes unitários do motor de áudio (Vitest)
-npm run build    # Build de produção em dist/
+npm run dev       # http://localhost:4200
+npm test          # Testes unitários (Vitest)
+npm run typecheck # Verificação estática TypeScript
+npm run build     # Build de produção em dist/
 ```
+
+Documentação técnica detalhada em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Deploy na VPS via Coolify (Static Site)
 
-Este projeto segue o mesmo padrão estático do frontend do Dyswis (`.node-version` + `.npmrc` com `include=dev`):
+Segue o padrão estático (`.node-version` + `.npmrc` com `include=dev`):
 
-1. No Coolify, crie um novo recurso apontando para este repositório Git.
-2. **Build Pack:** `Nixpacks` com **"Is it a static site?"** ativado.
-3. **Build Command:** `npm run build`
-4. **Publish Directory:** `dist`
-5. **Domínio:** configure um subdomínio com **`https://`** (ex.: `https://afinador.harutech.com.br`).
-
-> **Importante:** o navegador exige **HTTPS** para liberar o microfone (`getUserMedia`). Se o SSL não emitir automaticamente após criar o domínio, recarregue o proxy Traefik no painel do Coolify.
+1. **Build Pack:** `Nixpacks` com **"Is it a static site?"** ativado.
+2. **Build Command:** `npm run build`
+3. **Publish Directory:** `dist`
+4. **Domínio:** subdomínio com **`https://`** (obrigatório para o navegador liberar o microfone via `getUserMedia`).
