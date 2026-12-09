@@ -26,7 +26,11 @@ Aplicação 100% client-side (React 19 + TypeScript + Vite 6) publicada como sit
 - `musicXmlParser.ts`, `xmlLite.ts` & `mxlUnzip.ts`: parser MusicXML (`.musicxml`/`.xml`) + descompactador nativo de `.mxl` (ZIP via `DecompressionStream`), preservando claves, acidentes, ligaduras (`<tie>`), pausas, partes e letras.
 - `repertoireStore.ts` & `builtinSongs.ts`: persistência em `localStorage` com progresso por música e 3 exemplos prontos para prática imediata.
 
+## Visualização em Partitura (`src/music/sheetLayout.ts` & `SheetMusicView.tsx`)
+
+- `sheetLayout.ts`: engine geométrica para Clave de Sol e Clave de Fá, armadura de clave, fórmula de compasso, linhas suplementares, acidentes com memória por compasso, cabeças cheias/vazadas, hastes, colchetes, pausas e projeção contínua de MIDI para coordenada vertical da pauta (`midiFloatToStaffY`).
+- `SheetMusicView.tsx`: hierarquia de foco por opacidade (`1.0` nota alvo + halo/anel de progresso + badge, `0.56` próxima nota, `0.48` avaliadas, `0.27` contexto, `0.13` fora do trecho), auto-scroll suave, cursor de afinação ao vivo projetado na pauta e clique em qualquer nota para audição imediata.
+
 ## Próximas Camadas
 
-- `src/music/sheetLayout.ts` & `SheetMusicView.tsx`: partitura SVG com hierarquia de opacidade e cursor ao vivo.
-- `src/practice/`: máquinas de estado puras das 3 etapas de treino com cobertura unitária no Vitest.
+- `src/practice/`: máquinas de estado puras das 3 etapas de treino (Nota por Nota, Por Trechos e Tempo & Ritmo) com cobertura unitária no Vitest.

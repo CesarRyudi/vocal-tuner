@@ -6,7 +6,6 @@ import { sharedSynth } from './audio/synthEngine';
 import { type AudioFrame, useVocalTuner } from './audio/useVocalTuner';
 import { type AppSection, SectionNav } from './components/SectionNav';
 import { TopBar } from './components/TopBar';
-import { getActiveTrack } from './music/musicTheory';
 import {
   loadRepertoire,
   mergeSongProgress,
@@ -14,6 +13,7 @@ import {
 } from './music/repertoireStore';
 import type { Song, SongProgress } from './music/types';
 import { RepertoireSection } from './sections/RepertoireSection';
+import { PracticeSection } from './sections/PracticeSection';
 import { TunerSection } from './sections/TunerSection';
 
 const STORAGE_KEY = 'vocal-tuner-prefs-v1';
@@ -161,7 +161,12 @@ export function App() {
     },
     [],
   );
-  void handleUpdateProgress;
+  const handleRegisterFrameListener = useCallback(
+    (fn: ((frame: AudioFrame) => void) | null) => {
+      frameListenerRef.current = fn;
+    },
+    [],
+  );
 
   const activeSong = useMemo(
     () =>
@@ -193,8 +198,6 @@ export function App() {
     activeSection === 'tuner' && isActive ? pitchInfo.zone : 'idle';
   const activeDirection =
     activeSection === 'tuner' && isActive ? pitchInfo.direction : 'idle';
-
-  const activeTrack = activeSong ? getActiveTrack(activeSong) : null;
 
   return (
     <div
@@ -257,19 +260,25 @@ export function App() {
           />
         )}
 
-        {activeSection === 'practice' && (
-          <section className="section-placeholder-card">
-            <h2>Estúdio de Treino</h2>
-            {activeSong && activeTrack ? (
-              <p>
-                Música selecionada: <strong>{activeSong.title}</strong> (
-                {activeTrack.notes.length} notas em {activeSong.totalMeasures}{' '}
-                compassos). A partitura interativa entra na próxima entrega!
-              </p>
-            ) : (
-              <p>Selecione uma música no Repertório para começar a praticar.</p>
-            )}
-          </section>
+        {activeSection === 'practice' && activeSong && (
+          <PracticeSection
+            songs={repertoire.songs}
+            song={activeSong}
+            notation={prefs.notation}
+            a4Hz={prefs.a4Hz}
+            inputProfile={prefs.inputProfile}
+            micStatus={status}
+            micError={error}
+            signalState={signalState}
+            pitchInfo={pitchInfo}
+            onToggleMic={toggle}
+            onSelectSong={(id) =>
+              setRepertoire((prev) => ({ ...prev, activeSongId: id }))
+            }
+            onRegisterFrameListener={handleRegisterFrameListener}
+            onUpdateProgress={handleUpdateProgress}
+            onGoToRepertoire={() => navigate('repertoire')}
+          />
         )}
       </div>
 

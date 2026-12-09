@@ -1458,3 +1458,182 @@ button {
   background: rgba(244, 63, 94, 0.18);
   color: #fda4af;
 }
+
+/* Sheet Music & Practice Studio */
+.practice-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 2px 16px;
+}
+
+.practice-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.practice-song-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.practice-song-picker select {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: #111622;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.practice-quick-toggles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.octave-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.octave-stepper button {
+  height: 100%;
+  padding: 0 9px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.octave-stepper button:hover:not(:disabled) {
+  background: var(--bg-elevated-hover);
+  color: var(--text-primary);
+}
+
+.octave-stepper button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.octave-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  padding: 0 4px;
+}
+
+.sheet-card {
+  width: 100%;
+  border-radius: 20px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.02) 100%
+  );
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+.sheet-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+.sheet-svg {
+  display: block;
+}
+
+.sheet-note {
+  transition: opacity 150ms ease;
+}
+
+.sheet-measure-btn {
+  cursor: pointer;
+}
+
+.sheet-measure-btn:hover {
+  fill: var(--flat);
+}
+
+.practice-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.focus-target-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.focus-caption {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.focus-note-name {
+  font-family: var(--font-mono);
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--in-tune);
+}
+
+.focus-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.practice-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.practice-action-row .btn-primary {
+  flex: 1;
+  min-width: 180px;
+  height: 46px;
+}
+
+.practice-action-row .btn-primary.mic-active {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.practice-action-row .btn-secondary {
+  height: 46px;
+}
