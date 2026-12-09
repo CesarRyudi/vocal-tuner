@@ -35,8 +35,8 @@ Aplicação 100% client-side (React 19 + TypeScript + Vite 6) publicada como sit
 
 - `pitchMatch.ts`: avalia a altura detectada contra o alvo considerando transposição de oitava (`-2..+2`), modo `8ª Livre` e calibração de tolerância (`Livre ±35¢`, `Padrão` por perfil Voz/Instrumento, `Rigoroso ±12¢`).
 - `noteByNoteEngine.ts` (**Etapa 1 — Nota por Nota**): máquina de estado pura com confirmação de sustentação tolerante a vibrato (`holdDropoutGraceMs`), bloqueio rigoroso de avanço em erro, detecção de re-articulação em notas consecutivas de mesma altura e guarda automática de microfone durante audição de referência (`muteEvalUntilRef`).
+- `sectionEngine.ts` (**Etapa 2 — Por Trechos**): segmentação sugerida por blocos de compassos + intervalo livre, imunidade à cauda de transição da nota anterior (`transitionTailGraceMs`), reinício automático da sequência ao sustentar nota errada e persistência de trechos dominados.
 
 ## Próximas Camadas
 
-- `sectionEngine.ts` (Etapa 2 — Treino por Trechos com consistência sequencial).
 - `rhythmEngine.ts` (Etapa 3 — Validação de Tempo e Ritmo com metrônomo e relatório completo).
