@@ -1,0 +1,19 @@
+{
+  "name": "Afinador Vocal Cromático",
+  "short_name": "Afinador",
+  "description": "Afinador cromático simples e direto otimizado para canto.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
