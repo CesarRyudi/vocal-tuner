@@ -29,6 +29,12 @@ interface SheetMusicViewProps {
   sectionRange?: MeasureRange | null;
   liveMidiFloat?: number | null;
   liveDirection?: TuningDirection | 'idle';
+  /** Detected note name currently being sung/played (e.g. "F#4" or "Fá#4"). */
+  liveNoteLabel?: string | null;
+  /** Signed percentage deviation from target note (-100..+100 or beyond). */
+  liveDeviationPercent?: number | null;
+  /** Current error margin percentage (15..100) for rendering the target sweet-spot band. */
+  errorMarginPercent?: number;
   /** 0..1 confirmation hold progress around the active target note. */
   holdProgress?: number;
   /** Continuous beat playhead for Rhythm validation mode. */
@@ -83,6 +89,9 @@ export function SheetMusicView({
   sectionRange = null,
   liveMidiFloat = null,
   liveDirection = 'idle',
+  liveNoteLabel = null,
+  liveDeviationPercent = null,
+  errorMarginPercent = 70,
   holdProgress = 0,
   playheadBeat = null,
   octaveShift = 0,
@@ -126,9 +135,14 @@ export function SheetMusicView({
   }, [activeLayoutNote?.x, playheadX, layout.totalWidth]);
 
   // Project live pitch back onto written staff coordinates accounting for octave shift
-  const liveCursorY =
+  const rawLiveCursorY =
     liveMidiFloat !== null
       ? midiFloatToStaffY(liveMidiFloat - octaveShift * 12, layout.clef)
+      : null;
+
+  const liveCursorY =
+    rawLiveCursorY !== null
+      ? Math.max(30, Math.min(layout.height - 20, rawLiveCursorY))
       : null;
 
   const liveCursorColor =
@@ -139,6 +153,11 @@ export function SheetMusicView({
         : liveDirection === 'sharp'
           ? '#fb923c'
           : '#94a3b8';
+
+  const sweetBandHalfH = Math.max(
+    4,
+    Math.min(10, (errorMarginPercent / 100) * 8.5),
+  );
 
   const sectionHighlight = useMemo(() => {
     if (!sectionRange) return null;
@@ -195,20 +214,33 @@ export function SheetMusicView({
             </g>
           )}
 
-          {/* Subtle vertical spotlight column behind target note */}
+          {/* Subtle vertical spotlight column + target sweet-spot band behind target note */}
           {activeLayoutNote && (
-            <rect
-              x={activeLayoutNote.x - 22}
-              y={30}
-              width={44}
-              height={layout.height - 52}
-              rx={12}
-              fill={
-                noteStatuses[activeNoteIndex] === 'active-error'
-                  ? 'rgba(251, 113, 133, 0.09)'
-                  : 'rgba(52, 211, 153, 0.08)'
-              }
-            />
+            <g className="sheet-target-spotlight">
+              <rect
+                x={activeLayoutNote.x - 24}
+                y={30}
+                width={48}
+                height={layout.height - 52}
+                rx={12}
+                fill={
+                  noteStatuses[activeNoteIndex] === 'active-error'
+                    ? 'rgba(251, 113, 133, 0.09)'
+                    : 'rgba(52, 211, 153, 0.08)'
+                }
+              />
+              <rect
+                x={activeLayoutNote.x - 24}
+                y={activeLayoutNote.y - sweetBandHalfH}
+                width={48}
+                height={sweetBandHalfH * 2}
+                rx={4}
+                fill="rgba(52, 211, 153, 0.16)"
+                stroke="rgba(52, 211, 153, 0.34)"
+                strokeWidth={0.8}
+                strokeDasharray="2 2"
+              />
+            </g>
           )}
 
           {/* 5 Staff Lines */}
@@ -660,31 +692,119 @@ export function SheetMusicView({
             </g>
           )}
 
-          {/* Live Detected Pitch Overlay Cursor on the Staff */}
-          {liveCursorY !== null && (playheadX !== null || activeLayoutNote) && (
-            <g
-              className="sheet-live-pitch"
-              transform={`translate(${playheadX ?? activeLayoutNote!.x}, ${liveCursorY})`}
-            >
-              <line
-                x1={-15}
-                y1={0}
-                x2={15}
-                y2={0}
-                stroke={liveCursorColor}
-                strokeWidth={2}
-                strokeOpacity={0.75}
-              />
-              <circle
-                cx={-18}
-                cy={0}
-                r={5}
-                fill={liveCursorColor}
-                stroke="#090b10"
-                strokeWidth={1.5}
-              />
-            </g>
-          )}
+          {/* Live Detected Pitch Overlay Cursor + Distance Connector + Sung Note Pill */}
+          {liveCursorY !== null &&
+            (playheadX !== null || activeLayoutNote) &&
+            (() => {
+              const cursorX = playheadX ?? activeLayoutNote!.x;
+              const targetY = activeLayoutNote?.y ?? null;
+              const deltaY = targetY !== null ? liveCursorY - targetY : 0;
+              const showConnector =
+                targetY !== null && Math.abs(deltaY) > sweetBandHalfH + 3;
+              const arrowDir = deltaY > 0 ? -1 : 1; // -1 = point up (sing higher), +1 = point down (sing lower)
+              const dirSymbol =
+                liveDirection === 'in-tune'
+                  ? '✓'
+                  : liveDirection === 'flat'
+                    ? '↑'
+                    : liveDirection === 'sharp'
+                      ? '↓'
+                      : '';
+              const absDev =
+                liveDeviationPercent !== null
+                  ? Math.abs(Math.round(liveDeviationPercent))
+                  : null;
+              const pillText = liveNoteLabel
+                ? dirSymbol
+                  ? `${liveNoteLabel} ${dirSymbol}`
+                  : liveNoteLabel
+                : absDev !== null
+                  ? `${dirSymbol} ${absDev}%`
+                  : dirSymbol;
+              const pillWidth = Math.max(46, pillText.length * 7.2 + 14);
+              const placeRight = cursorX < pillWidth + 32;
+              const pillX = placeRight ? 20 : -(pillWidth + 20);
+
+              return (
+                <g className="sheet-live-pitch" style={{ pointerEvents: 'none' }}>
+                  {/* Dashed vertical distance guide from sung pitch to target note */}
+                  {showConnector && targetY !== null && (
+                    <g>
+                      <line
+                        x1={cursorX}
+                        y1={liveCursorY}
+                        x2={cursorX}
+                        y2={targetY + (deltaY > 0 ? 11 : -11)}
+                        stroke={liveCursorColor}
+                        strokeWidth={2}
+                        strokeDasharray="3 3"
+                        strokeOpacity={0.85}
+                      />
+                      {/* Small directional arrowhead pointing toward target note */}
+                      <polygon
+                        points={
+                          arrowDir === -1
+                            ? `${cursorX},${targetY + 8} ${cursorX - 4.5},${targetY + 15} ${cursorX + 4.5},${targetY + 15}`
+                            : `${cursorX},${targetY - 8} ${cursorX - 4.5},${targetY - 15} ${cursorX + 4.5},${targetY - 15}`
+                        }
+                        fill={liveCursorColor}
+                        fillOpacity={0.92}
+                      />
+                    </g>
+                  )}
+
+                  {/* Horizontal pitch bar + glowing pitch marker */}
+                  <g transform={`translate(${cursorX}, ${liveCursorY})`}>
+                    <line
+                      x1={-16}
+                      y1={0}
+                      x2={16}
+                      y2={0}
+                      stroke={liveCursorColor}
+                      strokeWidth={2.2}
+                      strokeOpacity={0.85}
+                      strokeLinecap="round"
+                    />
+                    <circle
+                      cx={placeRight ? 16 : -16}
+                      cy={0}
+                      r={5.5}
+                      fill={liveCursorColor}
+                      stroke="#090b10"
+                      strokeWidth={1.6}
+                    />
+
+                    {/* Floating sung-note badge right next to the live cursor */}
+                    {pillText && (
+                      <g transform={`translate(${pillX}, -10.5)`}>
+                        <rect
+                          x={0}
+                          y={0}
+                          width={pillWidth}
+                          height={21}
+                          rx={10.5}
+                          fill="#0b101b"
+                          fillOpacity={0.95}
+                          stroke={liveCursorColor}
+                          strokeWidth={1.4}
+                        />
+                        <text
+                          x={pillWidth / 2}
+                          y={14}
+                          fontSize={10.5}
+                          fontWeight={800}
+                          fontFamily="var(--font-mono)"
+                          fill={liveCursorColor}
+                          textAnchor="middle"
+                        >
+                          {pillText}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                </g>
+              );
+            })()}
         </svg>
       </div>
     </div>

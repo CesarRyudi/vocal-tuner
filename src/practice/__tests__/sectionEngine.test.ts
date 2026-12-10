@@ -3,6 +3,7 @@ import type { ScoreNote } from '../../music/types';
 import {
   buildSuggestedSections,
   createSectionPracticeState,
+  getNextPassageRange,
   stepSectionPractice,
   type SectionConfig,
 } from '../sectionEngine';
@@ -180,5 +181,50 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
     expect(state.position).toBe(0);
     expect(state.currentStreak).toBe(0);
     expect(Object.keys(state.noteStatuses)).toHaveLength(0);
+  });
+
+  it('confirms consecutive identical notes continuously without requiring silence or re-articulation', () => {
+    const allNotes = [makeNote(0, 64, 1), makeNote(1, 64, 1)]; // E4 -> E4
+    let state = createSectionPracticeState(allNotes, {
+      startMeasure: 1,
+      endMeasure: 1,
+    });
+
+    // Hold E4 continuously for 200ms (8 frames of 25ms) with no silence or new onset
+    let hitCount = 0;
+    let passed = false;
+    for (let i = 0; i < 8; i++) {
+      const res = stepSectionPractice(
+        state,
+        {
+          timestampMs: i * 25,
+          midiFloat: 64.0,
+          signalState: 'active',
+          onsetDetected: i === 0,
+        },
+        CFG,
+      );
+      state = res.state;
+      if (res.event === 'note-hit') hitCount += 1;
+      if (res.event === 'section-passed') passed = true;
+    }
+
+    expect(hitCount).toBe(1);
+    expect(passed).toBe(true);
+    expect(state.passed).toBe(true);
+    expect(state.bestStreak).toBe(2);
+    expect(state.noteStatuses[0]).toBe('hit');
+    expect(state.noteStatuses[1]).toBe('hit');
+  });
+
+  it('advances to the next passage preserving custom measure span (e.g. 5 measures)', () => {
+    const next1 = getNextPassageRange({ startMeasure: 1, endMeasure: 5 }, 12);
+    expect(next1).toEqual({ startMeasure: 6, endMeasure: 10 });
+
+    const next2 = getNextPassageRange(next1!, 12);
+    expect(next2).toEqual({ startMeasure: 11, endMeasure: 12 });
+
+    const next3 = getNextPassageRange(next2!, 12);
+    expect(next3).toBeNull();
   });
 });

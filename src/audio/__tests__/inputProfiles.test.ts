@@ -64,8 +64,11 @@ describe('Input profiles (voice vs instrument)', () => {
 
     expect(strict.toleranceCents).toBeLessThan(comfortable.toleranceCents);
     expect(comfortable.toleranceCents).toBeLessThan(relaxed.toleranceCents);
-    // More relaxed margin also confirms faster and tolerates more vibrato/attack
-    expect(relaxed.holdConfirmMs).toBeLessThan(strict.holdConfirmMs);
+    // More relaxed margin also confirms faster and tolerates more vibrato/attack,
+    // while still requiring a deliberate sustained hold to avoid accidental triggers
+    expect(relaxed.holdConfirmMs).toBeLessThan(comfortable.holdConfirmMs);
+    expect(comfortable.holdConfirmMs).toBeLessThan(strict.holdConfirmMs);
+    expect(comfortable.holdConfirmMs).toBeGreaterThanOrEqual(180);
     expect(relaxed.holdDropoutGraceMs).toBeGreaterThan(strict.holdDropoutGraceMs);
     expect(relaxed.attackGraceMs).toBeGreaterThan(strict.attackGraceMs);
   });

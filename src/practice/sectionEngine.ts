@@ -7,7 +7,7 @@ import {
   type PitchMatchResult,
 } from './pitchMatch';
 
-export type ChunkSizeOption = 1 | 2 | 4 | 8 | 'all';
+export type ChunkSizeOption = number | 'all';
 
 export interface SuggestedSection {
   id: string;
@@ -30,7 +30,6 @@ export interface SectionConfig {
 
 export type SectionLiveState =
   | 'waiting'
-  | 'rearticulate'
   | 'locking'
   | 'resetting'
   | 'passed';
@@ -50,8 +49,6 @@ export interface SectionPracticeState {
   attempts: number;
   currentStreak: number;
   bestStreak: number;
-  awaitingRearticulation: boolean;
-  sawPitchGapForRearticulation: boolean;
   previousCompletedMidi: number | null;
   transitionGraceUntilMs: number;
   resetResumeAtMs: number | null;
@@ -75,13 +72,46 @@ export function formatSectionKey(range: MeasureRange): string {
   return `${range.startMeasure}-${range.endMeasure}`;
 }
 
+export function formatPassageLabel(
+  range: MeasureRange,
+  totalMeasures: number,
+): string {
+  if (range.startMeasure <= 1 && range.endMeasure >= totalMeasures) {
+    return 'Música inteira';
+  }
+  if (range.startMeasure === range.endMeasure) {
+    return `Comp. ${range.startMeasure}`;
+  }
+  return `Comp. ${range.startMeasure}–${range.endMeasure}`;
+}
+
+/**
+ * Advances to the next contiguous passage preserving the exact measure span of the current block.
+ * E.g. Comp. 1–5 (5 measures) -> Comp. 6–10 -> Comp. 11–12 (clamped to totalMeasures) -> null.
+ */
+export function getNextPassageRange(
+  current: MeasureRange,
+  totalMeasures: number,
+): MeasureRange | null {
+  const safeTotal = Math.max(1, totalMeasures);
+  const start = Math.max(1, Math.min(safeTotal, Math.min(current.startMeasure, current.endMeasure)));
+  const end = Math.max(1, Math.min(safeTotal, Math.max(current.startMeasure, current.endMeasure)));
+
+  if (end >= safeTotal) return null;
+
+  const span = Math.max(1, end - start + 1);
+  const nextStart = end + 1;
+  const nextEnd = Math.min(safeTotal, nextStart + span - 1);
+  return { startMeasure: nextStart, endMeasure: nextEnd };
+}
+
 export function buildSuggestedSections(
   totalMeasures: number,
   chunkSize: ChunkSizeOption = 2,
 ): SuggestedSection[] {
   const safeTotal = Math.max(1, totalMeasures);
 
-  if (chunkSize === 'all' || safeTotal <= 1) {
+  if (chunkSize === 'all' || safeTotal <= 1 || chunkSize >= safeTotal) {
     const range: MeasureRange = { startMeasure: 1, endMeasure: safeTotal };
     return [
       {
@@ -92,7 +122,7 @@ export function buildSuggestedSections(
     ];
   }
 
-  const step = Math.max(1, chunkSize);
+  const step = Math.max(1, Math.round(chunkSize));
   const result: SuggestedSection[] = [];
 
   for (let start = 1; start <= safeTotal; start += step) {
@@ -136,8 +166,6 @@ export function createSectionPracticeState(
     attempts: 1,
     currentStreak: 0,
     bestStreak: 0,
-    awaitingRearticulation: false,
-    sawPitchGapForRearticulation: false,
     previousCompletedMidi: null,
     transitionGraceUntilMs: 0,
     resetResumeAtMs: null,
@@ -188,8 +216,6 @@ export function stepSectionPractice(
         ...prev,
         position: 0,
         currentStreak: 0,
-        awaitingRearticulation: false,
-        sawPitchGapForRearticulation: false,
         previousCompletedMidi: null,
         transitionGraceUntilMs: 0,
         resetResumeAtMs: null,
@@ -220,14 +246,11 @@ export function stepSectionPractice(
       state: {
         ...prev,
         lastTimestampMs: sample.timestampMs,
-        sawPitchGapForRearticulation: prev.awaitingRearticulation
-          ? true
-          : prev.sawPitchGapForRearticulation,
         previousCompletedMidi: null,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: keepHold ? nextHoldDropout : 0,
         wrongAccumMs: 0,
-        liveState: prev.awaitingRearticulation ? 'rearticulate' : 'waiting',
+        liveState: 'waiting',
         lastMatch: null,
         holdProgress: Math.min(
           1,
@@ -248,27 +271,6 @@ export function stepSectionPractice(
     },
   );
 
-  // Repeated same-pitch note guard
-  if (prev.awaitingRearticulation) {
-    const pitchLeftTarget = !match.isMatch && Math.abs(match.centsOff) > 65;
-    const rearticulated =
-      sample.onsetDetected ||
-      prev.sawPitchGapForRearticulation ||
-      pitchLeftTarget;
-    if (!rearticulated) {
-      return {
-        state: {
-          ...prev,
-          lastTimestampMs: sample.timestampMs,
-          liveState: 'rearticulate',
-          lastMatch: match,
-          holdProgress: 0,
-        },
-        event: 'none',
-      };
-    }
-  }
-
   // Target pitch matched!
   if (match.isMatch) {
     const nextHoldAccum = prev.holdAccumMs + dtMs;
@@ -286,9 +288,6 @@ export function stepSectionPractice(
       const nextStreak = prev.currentStreak + 1;
       const bestStreak = Math.max(prev.bestStreak, nextStreak);
       const isPassed = nextPos >= prev.sectionNotes.length;
-      const nextNote = !isPassed ? prev.sectionNotes[nextPos] : null;
-      const samePitchAsPrev =
-        nextNote !== null && nextNote.midi === targetNote.midi;
 
       return {
         state: {
@@ -297,8 +296,6 @@ export function stepSectionPractice(
           passed: isPassed,
           currentStreak: nextStreak,
           bestStreak,
-          awaitingRearticulation: samePitchAsPrev,
-          sawPitchGapForRearticulation: false,
           previousCompletedMidi: targetNote.midi,
           transitionGraceUntilMs: sample.timestampMs + transitionTailGraceMs,
           holdAccumMs: 0,
@@ -306,11 +303,7 @@ export function stepSectionPractice(
           wrongAccumMs: 0,
           lastTimestampMs: sample.timestampMs,
           noteStatuses: nextStatuses,
-          liveState: isPassed
-            ? 'passed'
-            : samePitchAsPrev
-              ? 'rearticulate'
-              : 'waiting',
+          liveState: isPassed ? 'passed' : 'waiting',
           lastMatch: match,
           lastError: null,
           holdProgress: isPassed ? 1 : 0,
@@ -322,8 +315,6 @@ export function stepSectionPractice(
     return {
       state: {
         ...prev,
-        awaitingRearticulation: false,
-        sawPitchGapForRearticulation: false,
         previousCompletedMidi: null,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: 0,
@@ -376,7 +367,6 @@ export function stepSectionPractice(
     return {
       state: {
         ...prev,
-        awaitingRearticulation: false,
         holdDropoutMs: nextDropout,
         lastTimestampMs: sample.timestampMs,
         liveState: 'locking',
@@ -404,8 +394,6 @@ export function stepSectionPractice(
       state: {
         ...prev,
         attempts: prev.attempts + 1,
-        awaitingRearticulation: false,
-        sawPitchGapForRearticulation: false,
         previousCompletedMidi: null,
         resetResumeAtMs: sample.timestampMs + resetFeedbackMs,
         holdAccumMs: 0,
@@ -429,8 +417,6 @@ export function stepSectionPractice(
   return {
     state: {
       ...prev,
-      awaitingRearticulation: false,
-      sawPitchGapForRearticulation: false,
       holdAccumMs: 0,
       holdDropoutMs: 0,
       wrongAccumMs: nextWrongAccum,

@@ -24,7 +24,6 @@ export interface NoteByNoteConfig {
 
 export type NoteByNoteLiveState =
   | 'waiting'
-  | 'rearticulate'
   | 'locking'
   | 'wrong'
   | 'completed';
@@ -33,8 +32,6 @@ export interface NoteByNoteState {
   notes: ScoreNote[];
   currentIndex: number;
   completed: boolean;
-  awaitingRearticulation: boolean;
-  sawPitchGapForRearticulation: boolean;
   holdAccumMs: number;
   holdDropoutMs: number;
   wrongAccumMs: number;
@@ -67,8 +64,6 @@ export function createNoteByNoteState(
     notes,
     currentIndex: safeIndex,
     completed: notes.length === 0,
-    awaitingRearticulation: false,
-    sawPitchGapForRearticulation: false,
     holdAccumMs: 0,
     holdDropoutMs: 0,
     wrongAccumMs: 0,
@@ -102,8 +97,6 @@ export function jumpNoteByNote(
     ...state,
     currentIndex: idx,
     completed: false,
-    awaitingRearticulation: false,
-    sawPitchGapForRearticulation: false,
     holdAccumMs: 0,
     holdDropoutMs: 0,
     wrongAccumMs: 0,
@@ -154,14 +147,11 @@ export function stepNoteByNote(
       state: {
         ...prev,
         lastTimestampMs: sample.timestampMs,
-        sawPitchGapForRearticulation: prev.awaitingRearticulation
-          ? true
-          : prev.sawPitchGapForRearticulation,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: keepHold ? nextHoldDropout : 0,
         wrongAccumMs: 0,
         wrongCountedForCurrentGesture: false,
-        liveState: prev.awaitingRearticulation ? 'rearticulate' : 'waiting',
+        liveState: 'waiting',
         lastMatch: null,
         holdProgress: Math.min(1, nextHoldAccum / Math.max(1, config.holdConfirmMs)),
       },
@@ -179,30 +169,6 @@ export function stepNoteByNote(
     },
   );
 
-  // If the new note has the exact same MIDI pitch as the one just completed,
-  // wait for a fresh attack (silence gap, pitch departure, or RMS onset transient)
-  // so a single sustained breath/pluck never skips two notes at once.
-  if (prev.awaitingRearticulation) {
-    const pitchLeftTarget = !match.isMatch && Math.abs(match.centsOff) > 65;
-    const rearticulated =
-      sample.onsetDetected ||
-      prev.sawPitchGapForRearticulation ||
-      pitchLeftTarget;
-
-    if (!rearticulated) {
-      return {
-        state: {
-          ...prev,
-          lastTimestampMs: sample.timestampMs,
-          liveState: 'rearticulate',
-          lastMatch: match,
-          holdProgress: 0,
-        },
-        event: 'none',
-      };
-    }
-  }
-
   // Note matches within calibrated tolerance
   if (match.isMatch) {
     const nextHoldAccum = prev.holdAccumMs + dtMs;
@@ -212,7 +178,9 @@ export function stepNoteByNote(
     );
 
     if (nextHoldAccum >= config.holdConfirmMs) {
-      // Confirmed hit! Advance automatically to the next note
+      // Confirmed hit! Advance automatically to the next note.
+      // Resetting holdAccumMs to 0 guarantees consecutive identical notes each
+      // require a full holdConfirmMs window without forcing the singer to stop.
       const nextStatuses: Record<number, 'hit' | 'active-error'> = {
         ...prev.noteStatuses,
         [targetNote.index]: 'hit',
@@ -220,16 +188,12 @@ export function stepNoteByNote(
       const isFirstTry = prev.currentNoteErrors === 0;
       const nextIndex = prev.currentIndex + 1;
       const isDone = nextIndex >= prev.notes.length;
-      const nextNote = !isDone ? prev.notes[nextIndex] : null;
-      const samePitchAsPrev = nextNote !== null && nextNote.midi === targetNote.midi;
 
       return {
         state: {
           ...prev,
           currentIndex: isDone ? prev.currentIndex : nextIndex,
           completed: isDone,
-          awaitingRearticulation: samePitchAsPrev,
-          sawPitchGapForRearticulation: false,
           holdAccumMs: 0,
           holdDropoutMs: 0,
           wrongAccumMs: 0,
@@ -238,11 +202,7 @@ export function stepNoteByNote(
           currentNoteErrors: 0,
           noteStatuses: nextStatuses,
           firstTryHits: prev.firstTryHits + (isFirstTry ? 1 : 0),
-          liveState: isDone
-            ? 'completed'
-            : samePitchAsPrev
-              ? 'rearticulate'
-              : 'waiting',
+          liveState: isDone ? 'completed' : 'waiting',
           lastMatch: match,
           holdProgress: isDone ? 1 : 0,
         },
@@ -259,8 +219,6 @@ export function stepNoteByNote(
     return {
       state: {
         ...prev,
-        awaitingRearticulation: false,
-        sawPitchGapForRearticulation: false,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: 0,
         wrongAccumMs: 0,
@@ -287,7 +245,6 @@ export function stepNoteByNote(
     return {
       state: {
         ...prev,
-        awaitingRearticulation: false,
         holdDropoutMs: nextDropout,
         lastTimestampMs: sample.timestampMs,
         liveState: 'locking',
@@ -323,8 +280,6 @@ export function stepNoteByNote(
   return {
     state: {
       ...prev,
-      awaitingRearticulation: false,
-      sawPitchGapForRearticulation: false,
       holdAccumMs: 0,
       holdDropoutMs: 0,
       wrongAccumMs: nextWrongAccum,

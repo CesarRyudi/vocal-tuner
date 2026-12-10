@@ -50,7 +50,7 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     defaultSmoothing: 'normal',
     defaultMarginPercent: 70,
     defaultToleranceCents: 35,
-    holdConfirmMs: 105,
+    holdConfirmMs: 215,
     attackGraceMs: 360,
     holdDropoutGraceMs: 95,
   },
@@ -69,7 +69,7 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     defaultSmoothing: 'fast',
     defaultMarginPercent: 45,
     defaultToleranceCents: 23,
-    holdConfirmMs: 80,
+    holdConfirmMs: 190,
     attackGraceMs: 240,
     holdDropoutGraceMs: 60,
   },
@@ -94,7 +94,7 @@ export function computeCalibratedPracticeParams(
   if (profile === 'instrument') {
     return {
       toleranceCents,
-      holdConfirmMs: Math.round(110 - ease * 45), // 110ms strict .. 65ms relaxed
+      holdConfirmMs: Math.round(220 - ease * 80), // 220ms strict .. 140ms relaxed
       attackGraceMs: Math.round(180 + ease * 180), // 180ms .. 360ms
       holdDropoutGraceMs: Math.round(40 + ease * 60), // 40ms .. 100ms
     };
@@ -102,7 +102,7 @@ export function computeCalibratedPracticeParams(
 
   return {
     toleranceCents,
-    holdConfirmMs: Math.round(145 - ease * 65), // 145ms strict .. 80ms relaxed
+    holdConfirmMs: Math.round(280 - ease * 100), // 280ms strict .. 180ms relaxed
     attackGraceMs: Math.round(240 + ease * 240), // 240ms .. 480ms
     holdDropoutGraceMs: Math.round(55 + ease * 95), // 55ms .. 150ms
   };

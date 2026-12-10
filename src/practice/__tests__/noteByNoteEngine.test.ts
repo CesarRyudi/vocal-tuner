@@ -133,12 +133,12 @@ describe('noteByNoteEngine', () => {
     expect(state.totalErrors).toBe(0);
   });
 
-  it('requires re-articulation before advancing through repeated identical notes', () => {
+  it('confirms consecutive identical notes continuously without requiring silence or re-articulation', () => {
     const notes = [makeNote(0, 64), makeNote(1, 64)]; // E4 -> E4 (like Ode to Joy)
     let state = createNoteByNoteState(notes);
 
-    // Continuous sustained E4 for 400ms (16 frames) with NO silence/onset
-    for (let i = 0; i < 16; i++) {
+    // 4 frames (100ms) -> confirms note 0 and advances to note 1 without skipping it
+    for (let i = 0; i < 4; i++) {
       state = stepNoteByNote(
         state,
         {
@@ -151,20 +151,20 @@ describe('noteByNoteEngine', () => {
       ).state;
     }
 
-    // Should advance past note 0, then wait for re-articulation on note 1
     expect(state.currentIndex).toBe(1);
     expect(state.completed).toBe(false);
-    expect(state.awaitingRearticulation).toBe(true);
+    expect(state.noteStatuses[0]).toBe('hit');
+    expect(state.holdAccumMs).toBe(0);
 
-    // Trigger a fresh acoustic onset (re-articulated E4) and hold
-    for (let i = 16; i < 22; i++) {
+    // Continuing on E4 with NO silence/onset for another 100ms (4 frames) confirms note 1
+    for (let i = 4; i < 8; i++) {
       state = stepNoteByNote(
         state,
         {
           timestampMs: i * 25,
           midiFloat: 64.0,
           signalState: 'active',
-          onsetDetected: i === 16,
+          onsetDetected: false,
         },
         DEFAULT_CFG,
       ).state;
@@ -172,6 +172,7 @@ describe('noteByNoteEngine', () => {
 
     expect(state.completed).toBe(true);
     expect(state.noteStatuses[1]).toBe('hit');
+    expect(state.firstTryHits).toBe(2);
   });
 
   it('supports octave transposition and any-octave matching', () => {
