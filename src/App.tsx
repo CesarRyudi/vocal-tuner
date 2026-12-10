@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { INPUT_PROFILES, type InputProfile } from './audio/inputProfiles';
+import {
+  INPUT_PROFILES,
+  MAX_MARGIN_PERCENT,
+  MIN_MARGIN_PERCENT,
+  type InputProfile,
+} from './audio/inputProfiles';
 import type { NotationMode } from './audio/noteMath';
 import type { SmoothingPreset } from './audio/pitchSmoother';
 import { sharedSynth } from './audio/synthEngine';
@@ -23,6 +28,7 @@ interface StoredPrefs {
   smoothing: SmoothingPreset;
   a4Hz: number;
   inputProfile: InputProfile;
+  errorMarginPercent: number;
 }
 
 function loadPrefs(): StoredPrefs {
@@ -34,19 +40,28 @@ function loadPrefs(): StoredPrefs {
         smoothing: 'normal',
         a4Hz: 440,
         inputProfile: 'voice',
+        errorMarginPercent: INPUT_PROFILES.voice.defaultMarginPercent,
       };
     }
     const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
+    const inputProfile: InputProfile =
+      parsed.inputProfile === 'instrument' ? 'instrument' : 'voice';
     return {
       notation: parsed.notation === 'solfege' ? 'solfege' : 'letter',
       smoothing: parsed.smoothing === 'smooth' ? 'smooth' : 'normal',
-      inputProfile: parsed.inputProfile === 'instrument' ? 'instrument' : 'voice',
+      inputProfile,
       a4Hz:
         typeof parsed.a4Hz === 'number' &&
         parsed.a4Hz >= 430 &&
         parsed.a4Hz <= 450
           ? Math.round(parsed.a4Hz)
           : 440,
+      errorMarginPercent:
+        typeof parsed.errorMarginPercent === 'number' &&
+        parsed.errorMarginPercent >= MIN_MARGIN_PERCENT &&
+        parsed.errorMarginPercent <= MAX_MARGIN_PERCENT
+          ? Math.round(parsed.errorMarginPercent)
+          : INPUT_PROFILES[inputProfile].defaultMarginPercent,
     };
   } catch {
     return {
@@ -54,6 +69,7 @@ function loadPrefs(): StoredPrefs {
       smoothing: 'normal',
       a4Hz: 440,
       inputProfile: 'voice',
+      errorMarginPercent: INPUT_PROFILES.voice.defaultMarginPercent,
     };
   }
 }
@@ -279,6 +295,16 @@ export function App() {
             notation={prefs.notation}
             a4Hz={prefs.a4Hz}
             inputProfile={prefs.inputProfile}
+            errorMarginPercent={prefs.errorMarginPercent}
+            onChangeErrorMargin={(margin) =>
+              setPrefs((prev) => ({
+                ...prev,
+                errorMarginPercent: Math.max(
+                  MIN_MARGIN_PERCENT,
+                  Math.min(MAX_MARGIN_PERCENT, Math.round(margin)),
+                ),
+              }))
+            }
             micStatus={status}
             micError={error}
             signalState={signalState}

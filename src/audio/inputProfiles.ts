@@ -1,3 +1,4 @@
+import { marginPercentToCents } from './noteMath';
 import type { PitchDetectionOptions } from './pitchDetector';
 import type { SmoothingPreset } from './pitchSmoother';
 
@@ -11,6 +12,8 @@ export interface InputProfileConfig {
   lowPassHz: number;
   detector: Required<PitchDetectionOptions>;
   defaultSmoothing: SmoothingPreset;
+  /** Default error margin in % of half-semitone (15%..100%). */
+  defaultMarginPercent: number;
   /** Default cents tolerance during musical practice. */
   defaultToleranceCents: number;
   /** Minimum sustained in-tune duration (ms) to validate a note in Note-by-Note / Section mode. */
@@ -20,6 +23,16 @@ export interface InputProfileConfig {
   /** Brief tolerance (ms) for vibrato dips inside a hold window without resetting progress. */
   holdDropoutGraceMs: number;
 }
+
+export interface CalibratedPracticeParams {
+  toleranceCents: number;
+  holdConfirmMs: number;
+  attackGraceMs: number;
+  holdDropoutGraceMs: number;
+}
+
+export const MIN_MARGIN_PERCENT = 15;
+export const MAX_MARGIN_PERCENT = 100;
 
 export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
   voice: {
@@ -31,14 +44,15 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     detector: {
       minFreq: 60,
       maxFreq: 1500,
-      threshold: 0.16,
-      minRms: 0.008,
+      threshold: 0.18,
+      minRms: 0.006,
     },
     defaultSmoothing: 'normal',
-    defaultToleranceCents: 25,
-    holdConfirmMs: 140,
-    attackGraceMs: 320,
-    holdDropoutGraceMs: 75,
+    defaultMarginPercent: 70,
+    defaultToleranceCents: 35,
+    holdConfirmMs: 105,
+    attackGraceMs: 360,
+    holdDropoutGraceMs: 95,
   },
   instrument: {
     id: 'instrument',
@@ -49,13 +63,47 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     detector: {
       minFreq: 40,
       maxFreq: 3200,
-      threshold: 0.14,
-      minRms: 0.006,
+      threshold: 0.15,
+      minRms: 0.005,
     },
     defaultSmoothing: 'fast',
-    defaultToleranceCents: 18,
-    holdConfirmMs: 90,
-    attackGraceMs: 200,
-    holdDropoutGraceMs: 45,
+    defaultMarginPercent: 45,
+    defaultToleranceCents: 23,
+    holdConfirmMs: 80,
+    attackGraceMs: 240,
+    holdDropoutGraceMs: 60,
   },
 };
+
+/**
+ * Dynamically scales pitch tolerance, hold confirmation speed, vibrato grace,
+ * and attack grace from the user's chosen error margin (15%..100%).
+ */
+export function computeCalibratedPracticeParams(
+  marginPercent: number,
+  profile: InputProfile,
+): CalibratedPracticeParams {
+  const clamped = Math.max(
+    MIN_MARGIN_PERCENT,
+    Math.min(MAX_MARGIN_PERCENT, Math.round(marginPercent)),
+  );
+  // 0 = strictest (15%), 1 = most relaxed (100%)
+  const ease = (clamped - MIN_MARGIN_PERCENT) / (MAX_MARGIN_PERCENT - MIN_MARGIN_PERCENT);
+  const toleranceCents = marginPercentToCents(clamped);
+
+  if (profile === 'instrument') {
+    return {
+      toleranceCents,
+      holdConfirmMs: Math.round(110 - ease * 45), // 110ms strict .. 65ms relaxed
+      attackGraceMs: Math.round(180 + ease * 180), // 180ms .. 360ms
+      holdDropoutGraceMs: Math.round(40 + ease * 60), // 40ms .. 100ms
+    };
+  }
+
+  return {
+    toleranceCents,
+    holdConfirmMs: Math.round(145 - ease * 65), // 145ms strict .. 80ms relaxed
+    attackGraceMs: Math.round(240 + ease * 240), // 240ms .. 480ms
+    holdDropoutGraceMs: Math.round(55 + ease * 95), // 55ms .. 150ms
+  };
+}

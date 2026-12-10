@@ -1,11 +1,11 @@
 import {
+  centsToAccuracyPercent,
+  centsToDeviationPercent,
   formatMidiNote,
+  marginPercentToCents,
   type NotationMode,
   type TuningDirection,
 } from '../audio/noteMath';
-import { INPUT_PROFILES, type InputProfile } from '../audio/inputProfiles';
-
-export type TolerancePreset = 'relaxed' | 'balanced' | 'strict';
 
 export interface PitchMatchOptions {
   toleranceCents: number;
@@ -16,6 +16,10 @@ export interface PitchMatchOptions {
 export interface PitchMatchResult {
   effectiveTargetMidi: number;
   centsOff: number;
+  /** Signed deviation as % of half-semitone (-100% .. +100% inside note zone). */
+  deviationPercent: number;
+  /** Pitch accuracy from 0% to 100% (100% = dead center). */
+  accuracyPercent: number;
   semitonesOff: number;
   isMatch: boolean;
   isSameSemitone: boolean;
@@ -23,13 +27,15 @@ export interface PitchMatchResult {
   detectedMidi: number;
 }
 
-export function resolveToleranceCents(
-  preset: TolerancePreset,
-  profile: InputProfile,
-): number {
-  if (preset === 'relaxed') return 35;
-  if (preset === 'strict') return 12;
-  return INPUT_PROFILES[profile].defaultToleranceCents;
+export function resolveMarginToleranceCents(marginPercent: number): number {
+  return marginPercentToCents(marginPercent);
+}
+
+export function describeMarginLevel(marginPercent: number): string {
+  if (marginPercent <= 30) return 'Rigoroso';
+  if (marginPercent <= 55) return 'Equilibrado';
+  if (marginPercent <= 80) return 'Confortável';
+  return 'Livre';
 }
 
 export function evaluatePitchAgainstTarget(
@@ -57,6 +63,8 @@ export function evaluatePitchAgainstTarget(
   return {
     effectiveTargetMidi,
     centsOff,
+    deviationPercent: centsToDeviationPercent(centsOff),
+    accuracyPercent: centsToAccuracyPercent(centsOff),
     semitonesOff: diffSemitones,
     isMatch,
     isSameSemitone: absCents < 50,
@@ -70,18 +78,18 @@ export function formatPitchGuidance(
   targetLabel: string,
   notation: NotationMode,
 ): string {
-  const roundedCents = Math.round(match.centsOff);
-  const signedCents = `${roundedCents > 0 ? '+' : ''}${roundedCents}¢`;
-
   if (match.isMatch) {
-    return `✓ Afinado (${signedCents}) — mantenha`;
+    return `✓ Afinado (${match.accuracyPercent}%) — mantenha`;
   }
 
   const absSemitones = Math.abs(match.semitonesOff);
+  const roundedDev = Math.round(match.deviationPercent);
+  const signedDev = `${roundedDev > 0 ? '+' : ''}${roundedDev}%`;
+
   if (absSemitones < 0.85) {
     return match.direction === 'flat'
-      ? `↑ Suba um pouco (${signedCents})`
-      : `↓ Desça um pouco (${signedCents})`;
+      ? `↑ Suba um pouco (${signedDev})`
+      : `↓ Desça um pouco (${signedDev})`;
   }
 
   const heard = formatMidiNote(match.detectedMidi, notation).full;

@@ -36,17 +36,33 @@ const CFG: SectionConfig = {
 };
 
 describe('sectionEngine (Stage 2 sequential consistency)', () => {
-  it('builds musical suggested measure chunks covering the entire song', () => {
-    const sections = buildSuggestedSections(8);
-    expect(sections).toHaveLength(4);
-    expect(sections[0]).toMatchObject({
+  it('builds musical suggested measure chunks covering the entire song for selectable chunk sizes', () => {
+    const byTwo = buildSuggestedSections(8, 2);
+    expect(byTwo).toHaveLength(4);
+    expect(byTwo[0]).toMatchObject({
       id: '1-2',
       range: { startMeasure: 1, endMeasure: 2 },
     });
-    expect(sections[3]).toMatchObject({
+    expect(byTwo[3]).toMatchObject({
       id: '7-8',
       range: { startMeasure: 7, endMeasure: 8 },
     });
+
+    const byOne = buildSuggestedSections(4, 1);
+    expect(byOne).toHaveLength(4);
+    expect(byOne[2]).toMatchObject({
+      id: '3-3',
+      label: 'Comp. 3',
+      range: { startMeasure: 3, endMeasure: 3 },
+    });
+
+    const byFour = buildSuggestedSections(10, 4);
+    expect(byFour).toHaveLength(3);
+    expect(byFour[2].range).toEqual({ startMeasure: 9, endMeasure: 10 });
+
+    const whole = buildSuggestedSections(8, 'all');
+    expect(whole).toHaveLength(1);
+    expect(whole[0].range).toEqual({ startMeasure: 1, endMeasure: 8 });
   });
 
   it('passes a section only when all notes in the isolated range are hit sequentially', () => {

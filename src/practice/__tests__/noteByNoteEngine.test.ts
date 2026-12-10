@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ScoreNote } from '../../music/types';
 import {
   createNoteByNoteState,
+  jumpNoteByGlobalIndex,
   stepNoteByNote,
   type NoteByNoteConfig,
 } from '../noteByNoteEngine';
@@ -207,5 +208,32 @@ describe('noteByNoteEngine', () => {
       ).state;
     }
     expect(anyState.completed).toBe(true);
+  });
+
+  it('supports note-by-note practice on an isolated passage slice and global index jump', () => {
+    // Passage slice representing measures 3..4 (global note indices 8, 9, 10)
+    const passageNotes = [makeNote(8, 60), makeNote(9, 62), makeNote(10, 64)];
+    let state = createNoteByNoteState(passageNotes);
+
+    // Hit global note 8
+    for (let i = 0; i < 5; i++) {
+      state = stepNoteByNote(
+        state,
+        {
+          timestampMs: i * 25,
+          midiFloat: 60.0,
+          signalState: 'active',
+          onsetDetected: i === 0,
+        },
+        DEFAULT_CFG,
+      ).state;
+    }
+    expect(state.currentIndex).toBe(1);
+    expect(state.noteStatuses[8]).toBe('hit');
+
+    // Jump to global note 10 -> preserves hit status on global note 8
+    const jumped = jumpNoteByGlobalIndex(state, 10);
+    expect(jumped.currentIndex).toBe(2);
+    expect(jumped.noteStatuses[8]).toBe('hit');
   });
 });

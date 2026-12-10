@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { INPUT_PROFILES, type InputProfile } from '../audio/inputProfiles';
+import {
+  computeCalibratedPracticeParams,
+  MAX_MARGIN_PERCENT,
+  MIN_MARGIN_PERCENT,
+  type InputProfile,
+} from '../audio/inputProfiles';
 import {
   formatMidiNote,
   type NotationMode,
@@ -34,16 +39,16 @@ import type {
 import {
   createNoteByNoteState,
   getLiveDirection,
+  jumpNoteByGlobalIndex,
   jumpNoteByNote,
   stepNoteByNote,
   type NoteByNoteConfig,
   type NoteByNoteState,
 } from '../practice/noteByNoteEngine';
 import {
+  describeMarginLevel,
   evaluatePitchAgainstTarget,
   formatPitchGuidance,
-  resolveToleranceCents,
-  type TolerancePreset,
 } from '../practice/pitchMatch';
 import {
   createIdleRhythmState,
@@ -58,6 +63,7 @@ import {
   extractSectionNotes,
   formatSectionKey,
   stepSectionPractice,
+  type ChunkSizeOption,
   type SectionConfig,
   type SectionPracticeState,
 } from '../practice/sectionEngine';
@@ -70,6 +76,8 @@ interface PracticeSectionProps {
   notation: NotationMode;
   a4Hz: number;
   inputProfile: InputProfile;
+  errorMarginPercent: number;
+  onChangeErrorMargin: (marginPercent: number) => void;
   micStatus: TunerStatus;
   micError: TunerError | null;
   signalState: SignalState;
@@ -84,7 +92,17 @@ interface PracticeSectionProps {
 }
 
 const SPEED_PRESETS = [60, 75, 85, 100];
-const OCTAVE_OPTIONS: ReadonlyArray<{ value: number; label: string; hint?: string }> = [
+const MARGIN_QUICK_PRESETS = [
+  { value: 25, label: '25%' },
+  { value: 50, label: '50%' },
+  { value: 70, label: '70%' },
+  { value: 95, label: '95%' },
+];
+const OCTAVE_OPTIONS: ReadonlyArray<{
+  value: number;
+  label: string;
+  hint?: string;
+}> = [
   { value: -2, label: '−2 8ª' },
   { value: -1, label: '−1 8ª', hint: 'Grave' },
   { value: 0, label: 'Original' },
@@ -92,12 +110,19 @@ const OCTAVE_OPTIONS: ReadonlyArray<{ value: number; label: string; hint?: strin
   { value: 2, label: '+2 8ª' },
 ];
 
+function defaultChunkSizeForSong(totalMeasures: number): ChunkSizeOption {
+  if (totalMeasures <= 2) return 'all';
+  return 2;
+}
+
 export function PracticeSection({
   songs,
   song,
   notation,
   a4Hz,
   inputProfile,
+  errorMarginPercent,
+  onChangeErrorMargin,
   micStatus,
   micError,
   signalState,
@@ -111,7 +136,6 @@ export function PracticeSection({
   onGoToRepertoire,
 }: PracticeSectionProps) {
   const rawTrack = getActiveTrack(song);
-  const profileConfig = INPUT_PROFILES[inputProfile];
 
   const transpose = song.transpose ?? DEFAULT_TRANSPOSITION;
   const { octaveShift, semitoneShift } = transpose;
@@ -124,32 +148,46 @@ export function PracticeSection({
 
   const [mode, setMode] = useState<PracticeMode>('note-by-note');
   const [anyOctave, setAnyOctave] = useState(false);
-  const [transposeOpen, setTransposeOpen] = useState(true);
-  const [tolerancePreset, setTolerancePreset] =
-    useState<TolerancePreset>('balanced');
+  const [transposeMenuOpen, setTransposeMenuOpen] = useState(false);
   const [showNoteLabels, setShowNoteLabels] = useState(true);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
 
-  // Stage 1 (Note-by-Note) state
-  const [nbnState, setNbnState] = useState<NoteByNoteState>(() =>
-    createNoteByNoteState(track.notes),
+  // Unified Passage & Chunk-Size State (shared across Stage 1, Stage 2, and optional in Stage 3)
+  const [chunkSize, setChunkSize] = useState<ChunkSizeOption>(() =>
+    defaultChunkSizeForSong(song.totalMeasures),
   );
+  const suggestedSections = useMemo(
+    () => buildSuggestedSections(song.totalMeasures, chunkSize),
+    [song.totalMeasures, chunkSize],
+  );
+  const [sectionRange, setSectionRange] = useState<MeasureRange>(
+    () =>
+      buildSuggestedSections(
+        song.totalMeasures,
+        defaultChunkSizeForSong(song.totalMeasures),
+      )[0]?.range ?? { startMeasure: 1, endMeasure: song.totalMeasures },
+  );
+
+  const isWholeSongRange =
+    sectionRange.startMeasure === 1 &&
+    sectionRange.endMeasure === song.totalMeasures;
+
+  const activePassageNotes = useMemo(
+    () => extractSectionNotes(track.notes, sectionRange),
+    [track.notes, sectionRange],
+  );
+
+  // Stage 1 (Note-by-Note on active passage) state
+  const [nbnState, setNbnState] = useState<NoteByNoteState>(() =>
+    createNoteByNoteState(activePassageNotes),
+  );
+  const [nbnReps, setNbnReps] = useState(1);
   const nbnStateRef = useRef<NoteByNoteState>(nbnState);
   nbnStateRef.current = nbnState;
 
-  // Stage 2 (Section) state
-  const suggestedSections = useMemo(
-    () => buildSuggestedSections(song.totalMeasures),
-    [song.totalMeasures],
-  );
-  const [sectionRange, setSectionRange] = useState<MeasureRange>(
-    () => suggestedSections[0]?.range ?? { startMeasure: 1, endMeasure: 1 },
-  );
+  // Stage 2 (Section sequential consistency) state
   const [secState, setSecState] = useState<SectionPracticeState>(() =>
-    createSectionPracticeState(
-      track.notes,
-      suggestedSections[0]?.range ?? { startMeasure: 1, endMeasure: 1 },
-    ),
+    createSectionPracticeState(track.notes, sectionRange),
   );
   const secStateRef = useRef<SectionPracticeState>(secState);
   secStateRef.current = secState;
@@ -160,11 +198,8 @@ export function PracticeSection({
   const [metronomeEnabled, setMetronomeEnabled] = useState(true);
 
   const rhythmNotes = useMemo(
-    () =>
-      rhythmScope === 'section'
-        ? extractSectionNotes(track.notes, sectionRange)
-        : track.notes,
-    [rhythmScope, track.notes, sectionRange],
+    () => (rhythmScope === 'section' ? activePassageNotes : track.notes),
+    [rhythmScope, activePassageNotes, track.notes],
   );
 
   const [rhythmState, setRhythmState] = useState<RhythmState>(() =>
@@ -181,7 +216,12 @@ export function PracticeSection({
   // Prevent speaker reference tones from triggering microphone hits
   const muteEvalUntilRef = useRef<number>(0);
 
-  const toleranceCents = resolveToleranceCents(tolerancePreset, inputProfile);
+  // Dynamic calibrated parameters derived directly from the user's error margin slider (%)
+  const calibrated = useMemo(
+    () => computeCalibratedPracticeParams(errorMarginPercent, inputProfile),
+    [errorMarginPercent, inputProfile],
+  );
+
   const effectiveBpm = Math.max(
     35,
     Math.min(220, Math.round((song.bpm * speedPercent) / 100)),
@@ -189,14 +229,14 @@ export function PracticeSection({
 
   const practiceConfig = useMemo<NoteByNoteConfig & SectionConfig>(
     () => ({
-      toleranceCents,
-      holdConfirmMs: profileConfig.holdConfirmMs,
-      holdDropoutGraceMs: profileConfig.holdDropoutGraceMs,
-      attackGraceMs: profileConfig.attackGraceMs,
+      toleranceCents: calibrated.toleranceCents,
+      holdConfirmMs: calibrated.holdConfirmMs,
+      holdDropoutGraceMs: calibrated.holdDropoutGraceMs,
+      attackGraceMs: calibrated.attackGraceMs,
       octaveShift,
       anyOctave,
     }),
-    [toleranceCents, profileConfig, octaveShift, anyOctave],
+    [calibrated, octaveShift, anyOctave],
   );
   const practiceConfigRef = useRef(practiceConfig);
   practiceConfigRef.current = practiceConfig;
@@ -205,17 +245,33 @@ export function PracticeSection({
     () => ({
       bpm: effectiveBpm,
       timeSignature: song.timeSignature,
-      toleranceCents,
+      toleranceCents: calibrated.toleranceCents,
       octaveShift,
       anyOctave,
     }),
-    [effectiveBpm, song.timeSignature, toleranceCents, octaveShift, anyOctave],
+    [
+      effectiveBpm,
+      song.timeSignature,
+      calibrated.toleranceCents,
+      octaveShift,
+      anyOctave,
+    ],
   );
   const rhythmConfigRef = useRef(rhythmConfig);
   rhythmConfigRef.current = rhythmConfig;
 
   const isPreviewRef = useRef(isPlayingPreview);
   isPreviewRef.current = isPlayingPreview;
+
+  // Close transpose menu on Escape
+  useEffect(() => {
+    if (!transposeMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTransposeMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [transposeMenuOpen]);
 
   const stopRhythmLoop = useCallback(() => {
     if (rhythmRafRef.current !== null) {
@@ -245,15 +301,20 @@ export function PracticeSection({
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
 
-    const freshNbn = createNoteByNoteState(track.notes);
+    const nextChunk = defaultChunkSizeForSong(song.totalMeasures);
+    setChunkSize(nextChunk);
+    const initialRange = buildSuggestedSections(
+      song.totalMeasures,
+      nextChunk,
+    )[0]?.range ?? { startMeasure: 1, endMeasure: song.totalMeasures };
+    setSectionRange(initialRange);
+
+    const passageNotes = extractSectionNotes(track.notes, initialRange);
+    const freshNbn = createNoteByNoteState(passageNotes);
     nbnStateRef.current = freshNbn;
     setNbnState(freshNbn);
+    setNbnReps(1);
 
-    const initialRange = buildSuggestedSections(song.totalMeasures)[0]?.range ?? {
-      startMeasure: 1,
-      endMeasure: 1,
-    };
-    setSectionRange(initialRange);
     const freshSec = createSectionPracticeState(track.notes, initialRange);
     secStateRef.current = freshSec;
     setSecState(freshSec);
@@ -266,8 +327,11 @@ export function PracticeSection({
     setNbnState((prev) => {
       const next: NoteByNoteState = {
         ...prev,
-        notes: track.notes,
-        currentIndex: Math.min(prev.currentIndex, Math.max(0, track.notes.length - 1)),
+        notes: activePassageNotes,
+        currentIndex: Math.min(
+          prev.currentIndex,
+          Math.max(0, activePassageNotes.length - 1),
+        ),
         holdAccumMs: 0,
         holdDropoutMs: 0,
         wrongAccumMs: 0,
@@ -282,7 +346,10 @@ export function PracticeSection({
       const next: SectionPracticeState = {
         ...prev,
         sectionNotes: nextSectionNotes,
-        position: Math.min(prev.position, Math.max(0, nextSectionNotes.length - 1)),
+        position: Math.min(
+          prev.position,
+          Math.max(0, nextSectionNotes.length - 1),
+        ),
         holdAccumMs: 0,
         holdDropoutMs: 0,
         wrongAccumMs: 0,
@@ -291,7 +358,7 @@ export function PracticeSection({
       secStateRef.current = next;
       return next;
     });
-  }, [track.notes]);
+  }, [activePassageNotes, track.notes]);
 
   // Reset rhythm state if scope or transposed notes change while idle/finished
   useEffect(() => {
@@ -340,11 +407,36 @@ export function PracticeSection({
         ),
       };
       setSectionRange(clamped);
-      const fresh = createSectionPracticeState(track.notes, clamped);
-      secStateRef.current = fresh;
-      setSecState(fresh);
+
+      const passageNotes = extractSectionNotes(track.notes, clamped);
+      const freshNbn = createNoteByNoteState(passageNotes);
+      nbnStateRef.current = freshNbn;
+      setNbnState(freshNbn);
+      setNbnReps(1);
+
+      const freshSec = createSectionPracticeState(track.notes, clamped);
+      secStateRef.current = freshSec;
+      setSecState(freshSec);
     },
     [song.totalMeasures, track.notes],
+  );
+
+  const handleSelectChunkSize = useCallback(
+    (nextSize: ChunkSizeOption) => {
+      setChunkSize(nextSize);
+      const sections = buildSuggestedSections(song.totalMeasures, nextSize);
+      // Keep the chunk that contains the current start measure
+      const matching =
+        sections.find(
+          (s) =>
+            sectionRange.startMeasure >= s.range.startMeasure &&
+            sectionRange.startMeasure <= s.range.endMeasure,
+        ) ?? sections[0];
+      if (matching) {
+        applySectionRange(matching.range);
+      }
+    },
+    [song.totalMeasures, sectionRange.startMeasure, applySectionRange],
   );
 
   const finalizeRhythmProgress = useCallback(
@@ -556,12 +648,15 @@ export function PracticeSection({
     setMode(nextMode);
   };
 
-  const handleRestartNbn = () => {
+  const handleRepeatNbn = (incrementRep = false) => {
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
-    const fresh = createNoteByNoteState(track.notes);
+    const fresh = createNoteByNoteState(activePassageNotes);
     nbnStateRef.current = fresh;
     setNbnState(fresh);
+    if (incrementRep) {
+      setNbnReps((r) => r + 1);
+    }
   };
 
   const handleRestartSection = () => {
@@ -580,17 +675,13 @@ export function PracticeSection({
     }
 
     const sourceNotes =
-      mode === 'section'
-        ? secState.sectionNotes
-        : mode === 'rhythm'
-          ? rhythmNotes
-          : track.notes;
+      mode === 'rhythm' ? rhythmNotes : activePassageNotes;
     if (sourceNotes.length === 0) return;
 
     const previewBpm = mode === 'rhythm' ? effectiveBpm : song.bpm;
     const secPerBeat = 60 / Math.max(30, previewBpm);
     const seq = sourceNotes.map((n, localIdx) => ({
-      index: mode === 'section' ? localIdx : n.index,
+      index: mode === 'rhythm' ? n.index : localIdx,
       midi: n.midi + octaveShift * 12,
       startSec: n.startBeat * secPerBeat,
       durationSec: n.durationBeats * secPerBeat,
@@ -624,7 +715,7 @@ export function PracticeSection({
     ? secState.sectionNotes[secState.position]
     : isRhythmMode
       ? track.notes[rhythmState.activeNoteIndex]
-      : track.notes[nbnState.currentIndex];
+      : nbnState.notes[nbnState.currentIndex];
 
   const sheetActiveNoteIndex = activeScoreNote ? activeScoreNote.index : -1;
   const sheetNoteStatuses = isSectionMode
@@ -642,7 +733,7 @@ export function PracticeSection({
   const rhythmLiveMatch =
     isRhythmMode && liveMidiFloat !== null && activeScoreNote
       ? evaluatePitchAgainstTarget(liveMidiFloat, activeScoreNote.midi, {
-          toleranceCents,
+          toleranceCents: calibrated.toleranceCents,
           octaveShift,
           anyOctave,
         })
@@ -689,21 +780,29 @@ export function PracticeSection({
     [song.progress?.masteredSections],
   );
 
-  // Build guidance text & visual tone
+  const passageLabel = isWholeSongRange
+    ? 'Música inteira'
+    : sectionRange.startMeasure === sectionRange.endMeasure
+      ? `Comp. ${sectionRange.startMeasure}`
+      : `Comp. ${sectionRange.startMeasure}–${sectionRange.endMeasure}`;
+
+  // Build guidance text & visual tone (100% percentage-based, zero cents)
   let coachTone = 'waiting';
   let guidanceText = '';
 
   if (mode === 'note-by-note') {
     coachTone = nbnState.liveState;
     const firstTryPct =
-      track.notes.length > 0
-        ? Math.round((nbnState.firstTryHits / track.notes.length) * 100)
+      nbnState.notes.length > 0
+        ? Math.round((nbnState.firstTryHits / nbnState.notes.length) * 100)
         : 100;
 
-    if (nbnState.completed) {
-      guidanceText = `✓ Etapa 1 concluída! Precisão de 1ª tentativa: ${firstTryPct}%`;
+    if (nbnState.notes.length === 0) {
+      guidanceText = 'Este trecho não possui notas — escolha outro intervalo.';
+    } else if (nbnState.completed) {
+      guidanceText = `✓ ${passageLabel} concluído! Precisão de 1ª tentativa: ${firstTryPct}%`;
     } else if (!isListening) {
-      guidanceText = `Ative o microfone para começar (${currentNoteLabel})`;
+      guidanceText = `Ative o microfone para praticar ${passageLabel} (${currentNoteLabel})`;
     } else if (nbnState.liveState === 'rearticulate') {
       guidanceText = `Repita ${currentNoteLabel} (respire ou ataque a nota novamente)`;
     } else if (nbnState.lastMatch) {
@@ -713,7 +812,7 @@ export function PracticeSection({
         notation,
       );
       if (nbnState.liveState === 'wrong') {
-        guidanceText += ' · corrija para avançar';
+        guidanceText += ' · ajuste para avançar';
       }
     } else {
       guidanceText = `Aguardando ${currentNoteLabel}...`;
@@ -730,7 +829,7 @@ export function PracticeSection({
       guidanceText =
         'Este intervalo de compassos não possui notas — escolha outro trecho.';
     } else if (secState.passed) {
-      guidanceText = `✓ Trecho dominado sem erros (${secState.sectionNotes.length}/${secState.sectionNotes.length} notas em sequência)!`;
+      guidanceText = `✓ ${passageLabel} dominado sem erros (${secState.sectionNotes.length}/${secState.sectionNotes.length} notas em sequência)!`;
     } else if (secState.liveState === 'resetting' && secState.lastError) {
       const expLabel = formatNoteSpelling(
         secState.lastError.expectedNote.step,
@@ -744,7 +843,7 @@ export function PracticeSection({
       ).full;
       guidanceText = `✗ Erro em ${expLabel} (ouviu ${heardLabel}) — voltando ao início do trecho...`;
     } else if (!isListening) {
-      guidanceText = `Ative o microfone para tocar o trecho em sequência (${secState.sectionNotes.length} notas)`;
+      guidanceText = `Ative o microfone para tocar ${passageLabel} em sequência (${secState.sectionNotes.length} notas)`;
     } else if (secState.liveState === 'rearticulate') {
       guidanceText = `Repita ${currentNoteLabel} para manter a sequência`;
     } else if (secState.lastMatch) {
@@ -758,22 +857,23 @@ export function PracticeSection({
     }
   }
 
-  const rawCentsOff = activeMatch?.centsOff ?? null;
-  const clampedCents =
-    rawCentsOff !== null ? Math.max(-50, Math.min(50, rawCentsOff)) : 0;
-  const pointerPercent = 50 + clampedCents;
-  const sweetWidthPercent = Math.min(80, toleranceCents * 2);
+  // Percentage-based target meter (-100%..+100%, sweet spot width = errorMarginPercent%)
+  const rawDevPct = activeMatch?.deviationPercent ?? null;
+  const clampedDevPct =
+    rawDevPct !== null ? Math.max(-100, Math.min(100, rawDevPct)) : 0;
+  const pointerPercent = 50 + clampedDevPct / 2;
+  const sweetWidthPercent = Math.min(100, errorMarginPercent);
 
   const nbnCompletedCount = Object.values(nbnState.noteStatuses).filter(
     (s) => s === 'hit',
   ).length;
   const nbnProgressPct =
-    track.notes.length > 0
-      ? Math.round((nbnCompletedCount / track.notes.length) * 100)
+    nbnState.notes.length > 0
+      ? Math.round((nbnCompletedCount / nbnState.notes.length) * 100)
       : 0;
   const nbnFirstTryPct =
-    track.notes.length > 0
-      ? Math.round((nbnState.firstTryHits / track.notes.length) * 100)
+    nbnState.notes.length > 0
+      ? Math.round((nbnState.firstTryHits / nbnState.notes.length) * 100)
       : 100;
 
   const currentSuggestedIdx = suggestedSections.findIndex(
@@ -785,18 +885,31 @@ export function PracticeSection({
       ? suggestedSections[currentSuggestedIdx + 1]
       : null;
 
+  const availableChunkSizes = useMemo<
+    Array<{ value: ChunkSizeOption; label: string }>
+  >(() => {
+    const opts: Array<{ value: ChunkSizeOption; label: string }> = [
+      { value: 1, label: '1 comp.' },
+      { value: 2, label: '2 comp.' },
+    ];
+    if (song.totalMeasures >= 4) opts.push({ value: 4, label: '4 comp.' });
+    if (song.totalMeasures >= 8) opts.push({ value: 8, label: '8 comp.' });
+    opts.push({ value: 'all', label: 'Inteira' });
+    return opts;
+  }, [song.totalMeasures]);
+
   const handleNoteClick = (note: ScoreNote) => {
     if (isRhythmActive) return;
     playReferenceNote(note.midi + octaveShift * 12);
     if (mode === 'note-by-note') {
-      const jumped = jumpNoteByNote(nbnStateRef.current, note.index);
+      const jumped = jumpNoteByGlobalIndex(nbnStateRef.current, note.index);
       nbnStateRef.current = jumped;
       setNbnState(jumped);
     }
   };
 
   const handleMeasureClick = (measureNum: number) => {
-    if (mode !== 'section') return;
+    if (mode === 'rhythm') return;
     if (measureNum < sectionRange.startMeasure) {
       applySectionRange({
         startMeasure: measureNum,
@@ -819,9 +932,51 @@ export function PracticeSection({
     handleSwitchMode('section');
   };
 
+  const renderMarginSlider = (disabled = false) => (
+    <div className="margin-slider-box">
+      <div className="margin-slider-head">
+        <span className="margin-slider-title">
+          Margem de erro:{' '}
+          <strong>±{errorMarginPercent}%</strong>{' '}
+          <small>({describeMarginLevel(errorMarginPercent)})</small>
+        </span>
+
+        <div className="margin-quick-row">
+          {MARGIN_QUICK_PRESETS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              disabled={disabled}
+              className={`tol-btn ${errorMarginPercent === p.value ? 'active' : ''}`}
+              onClick={() => onChangeErrorMargin(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="margin-range-wrap">
+        <span className="margin-edge-label">Rigoroso</span>
+        <input
+          type="range"
+          min={MIN_MARGIN_PERCENT}
+          max={MAX_MARGIN_PERCENT}
+          step={5}
+          value={errorMarginPercent}
+          disabled={disabled}
+          aria-label="Margem de erro em porcentagem"
+          className="margin-range-input"
+          onChange={(e) => onChangeErrorMargin(Number(e.target.value))}
+        />
+        <span className="margin-edge-label">Livre</span>
+      </div>
+    </div>
+  );
+
   return (
     <div className="practice-view">
-      {/* Song Selector & Quick Display Options */}
+      {/* Compact Header Bar: Song Picker + Clean Menu Trigger for Tom & Oitava */}
       <div className="practice-header">
         <div className="practice-song-picker">
           <select
@@ -858,133 +1013,164 @@ export function PracticeSection({
 
           <button
             type="button"
-            className={`chip-btn ${isTransposed ? 'active-alt' : ''}`}
-            aria-expanded={transposeOpen}
-            onClick={() => setTransposeOpen((v) => !v)}
-            title="Ajustar oitava (voz masculina/feminina) e tom da música"
+            className={`chip-btn ${isTransposed || anyOctave ? 'active-alt' : ''}`}
+            aria-haspopup="dialog"
+            aria-expanded={transposeMenuOpen}
+            disabled={isRhythmActive}
+            onClick={() => setTransposeMenuOpen(true)}
+            title="Abrir menu de ajuste de Oitava e Tom"
           >
-            {transposeSummaryBadge ? `Tom: ${transposeSummaryBadge}` : 'Oitava & Tom'}
-            <span aria-hidden="true">{transposeOpen ? '▴' : '▾'}</span>
+            <span aria-hidden="true">⚙</span>
+            <span>
+              {anyOctave
+                ? '8ª Livre'
+                : transposeSummaryBadge
+                  ? transposeSummaryBadge
+                  : 'Oitava e Tom'}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Octave (Male/Female Voice) & Key/Tone Transposition Panel */}
-      {transposeOpen && (
-        <section
-          className="transpose-card"
-          aria-label="Ajuste de oitava e tom da música"
+      {/* Floating Modal / Sheet Menu for Octave & Key/Tone (hidden until opened) */}
+      {transposeMenuOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTransposeMenuOpen(false);
+          }}
         >
-          <div className="transpose-row">
-            <span className="transpose-label">Oitava</span>
-            <div className="octave-pills" role="group" aria-label="Ajuste de oitava">
-              {OCTAVE_OPTIONS.map((opt) => (
+          <div
+            className="transpose-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Ajuste de Oitava e Tom"
+          >
+            <div className="modal-header">
+              <div>
+                <h3>Ajuste de Oitava e Tom</h3>
+                <p>
+                  {effectiveKeyName} · Extensão:{' '}
+                  <strong>
+                    {effectiveMinNote} – {effectiveMaxNote}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setTransposeMenuOpen(false)}
+                aria-label="Fechar menu"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-section">
+              <div className="modal-section-head">
+                <span>Oitava (voz masculina / feminina)</span>
                 <button
-                  key={opt.value}
                   type="button"
-                  disabled={isRhythmActive || anyOctave}
-                  className={`transpose-pill ${!anyOctave && octaveShift === opt.value ? 'active' : ''}`}
-                  onClick={() => applyTranspose(opt.value, semitoneShift)}
+                  className={`chip-btn ${anyOctave ? 'active-alt' : ''}`}
+                  onClick={() => setAnyOctave((v) => !v)}
                 >
-                  <span>{opt.label}</span>
-                  {opt.hint && <small>{opt.hint}</small>}
+                  {anyOctave ? '✓ 8ª Livre ativa' : '8ª Livre'}
                 </button>
-              ))}
+              </div>
+
+              <div className="octave-grid" role="group" aria-label="Escolher oitava">
+                {OCTAVE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={anyOctave}
+                    className={`octave-opt-btn ${!anyOctave && octaveShift === opt.value ? 'active' : ''}`}
+                    onClick={() => applyTranspose(opt.value, semitoneShift)}
+                  >
+                    <strong>{opt.label}</strong>
+                    {opt.hint && <span>{opt.hint}</span>}
+                  </button>
+                ))}
+              </div>
             </div>
-            <button
-              type="button"
-              disabled={isRhythmActive}
-              className={`chip-btn ${anyOctave ? 'active-alt' : ''}`}
-              onClick={() => setAnyOctave((v) => !v)}
-              title="Aceitar a nota correta em qualquer oitava"
-            >
-              8ª Livre
-            </button>
-          </div>
 
-          <div className="transpose-row">
-            <span className="transpose-label">Tom</span>
-            <div className="tone-stepper" role="group" aria-label="Ajuste de tom e semitom">
-              <button
-                type="button"
-                className="tone-step-btn"
-                disabled={isRhythmActive}
-                onClick={() => applyTranspose(octaveShift, semitoneShift - 2)}
-                title="Descer 1 tom (2 semitons)"
-              >
-                −1 tom
-              </button>
-              <button
-                type="button"
-                className="tone-step-btn half"
-                disabled={isRhythmActive}
-                onClick={() => applyTranspose(octaveShift, semitoneShift - 1)}
-                title="Descer meio tom (1 semitom)"
-              >
-                −½
-              </button>
+            <div className="modal-section">
+              <div className="modal-section-head">
+                <span>Ajuste de Tom (tons e meios-tons)</span>
+                <span className="modal-key-tag">{effectiveKeyName}</span>
+              </div>
 
-              <span className={`tone-readout ${semitoneShift !== 0 ? 'shifted' : ''}`}>
-                <strong>{formatSemitoneShift(semitoneShift)}</strong>
-                <small>{effectiveKeyName}</small>
-              </span>
+              <div className="tone-modal-bar">
+                <button
+                  type="button"
+                  className="tone-step-btn"
+                  onClick={() => applyTranspose(octaveShift, semitoneShift - 2)}
+                >
+                  −1 tom
+                </button>
+                <button
+                  type="button"
+                  className="tone-step-btn half"
+                  onClick={() => applyTranspose(octaveShift, semitoneShift - 1)}
+                >
+                  −½
+                </button>
 
-              <button
-                type="button"
-                className="tone-step-btn half"
-                disabled={isRhythmActive}
-                onClick={() => applyTranspose(octaveShift, semitoneShift + 1)}
-                title="Subir meio tom (1 semitom)"
-              >
-                +½
-              </button>
-              <button
-                type="button"
-                className="tone-step-btn"
-                disabled={isRhythmActive}
-                onClick={() => applyTranspose(octaveShift, semitoneShift + 2)}
-                title="Subir 1 tom (2 semitons)"
-              >
-                +1 tom
-              </button>
+                <div className={`tone-readout ${semitoneShift !== 0 ? 'shifted' : ''}`}>
+                  <strong>{formatSemitoneShift(semitoneShift)}</strong>
+                </div>
+
+                <button
+                  type="button"
+                  className="tone-step-btn half"
+                  onClick={() => applyTranspose(octaveShift, semitoneShift + 1)}
+                >
+                  +½
+                </button>
+                <button
+                  type="button"
+                  className="tone-step-btn"
+                  onClick={() => applyTranspose(octaveShift, semitoneShift + 2)}
+                >
+                  +1 tom
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="transpose-footer">
-            <span className="range-pill">
-              Extensão:{' '}
-              <strong>
-                {effectiveMinNote} – {effectiveMaxNote}
-              </strong>
-            </span>
-
-            <div className="transpose-footer-actions">
+            <div className="modal-footer">
               {track.notes[0] && (
                 <button
                   type="button"
-                  className="chip-btn"
-                  disabled={isRhythmActive}
+                  className="btn-secondary"
                   onClick={() =>
                     playReferenceNote(track.notes[0].midi + octaveShift * 12)
                   }
-                  title="Ouvir a primeira nota no tom ajustado"
                 >
                   ♪ Testar tom
                 </button>
               )}
+
               {isTransposed && (
                 <button
                   type="button"
-                  className="chip-btn"
-                  disabled={isRhythmActive}
+                  className="btn-secondary"
                   onClick={() => applyTranspose(0, 0)}
                 >
                   ↺ Original
                 </button>
               )}
+
+              <button
+                type="button"
+                className="btn-primary modal-done-btn"
+                onClick={() => setTransposeMenuOpen(false)}
+              >
+                Concluir
+              </button>
             </div>
           </div>
-        </section>
+        </div>
       )}
 
       {/* 3-Stage Progressive Mode Switcher */}
@@ -1008,7 +1194,7 @@ export function PracticeSection({
           onClick={() => handleSwitchMode('section')}
         >
           <span className="mode-step-num">2</span>
-          <span>Por Trechos</span>
+          <span>Sequência</span>
         </button>
 
         <button
@@ -1023,31 +1209,27 @@ export function PracticeSection({
         </button>
       </div>
 
-      {/* Stage 2 Section Picker */}
-      {mode === 'section' && (
-        <section className="section-picker-card">
-          <div className="section-chips-row">
-            {suggestedSections.map((sec) => {
-              const isCurrent = sec.id === formatSectionKey(sectionRange);
-              const isMastered = masteredSet.has(sec.id);
-              return (
+      {/* Unified Passage & Chunk-Size Selector (Stage 1 AND Stage 2) */}
+      {(mode === 'note-by-note' || mode === 'section') && (
+        <section className="section-picker-card" aria-label="Seleção de trecho">
+          <div className="chunk-size-row">
+            <span className="chunk-label">Tamanho:</span>
+            <div className="chunk-size-pills" role="group" aria-label="Tamanho do trecho">
+              {availableChunkSizes.map((opt) => (
                 <button
-                  key={sec.id}
+                  key={String(opt.value)}
                   type="button"
-                  className={`section-chip ${isCurrent ? 'active' : ''} ${isMastered ? 'mastered' : ''}`}
-                  onClick={() => applySectionRange(sec.range)}
+                  className={`tol-btn ${chunkSize === opt.value ? 'active' : ''}`}
+                  onClick={() => handleSelectChunkSize(opt.value)}
                 >
-                  {isMastered && <span aria-hidden="true">✓</span>}
-                  <span>{sec.label}</span>
+                  {opt.label}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
 
-          <div className="section-range-custom">
-            <label>
-              <span>Do compasso</span>
+            <div className="section-range-mini">
               <select
+                aria-label="Compasso inicial"
                 value={sectionRange.startMeasure}
                 onChange={(e) =>
                   applySectionRange({
@@ -1062,16 +1244,14 @@ export function PracticeSection({
                 {Array.from({ length: song.totalMeasures }, (_, i) => i + 1).map(
                   (m) => (
                     <option key={m} value={m}>
-                      Comp. {m}
+                      C.{m}
                     </option>
                   ),
                 )}
               </select>
-            </label>
-
-            <label>
-              <span>até</span>
+              <span>–</span>
               <select
+                aria-label="Compasso final"
                 value={sectionRange.endMeasure}
                 onChange={(e) =>
                   applySectionRange({
@@ -1086,18 +1266,33 @@ export function PracticeSection({
                 {Array.from({ length: song.totalMeasures }, (_, i) => i + 1).map(
                   (m) => (
                     <option key={m} value={m}>
-                      Comp. {m}
+                      C.{m}
                     </option>
                   ),
                 )}
               </select>
-            </label>
-
-            <span className="section-stats-pill">
-              Melhor: {secState.bestStreak}/{secState.sectionNotes.length} ·
-              Tent. #{secState.attempts}
-            </span>
+            </div>
           </div>
+
+          {chunkSize !== 'all' && suggestedSections.length > 1 && (
+            <div className="section-chips-row">
+              {suggestedSections.map((sec) => {
+                const isCurrent = sec.id === formatSectionKey(sectionRange);
+                const isMastered = masteredSet.has(sec.id);
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    className={`section-chip ${isCurrent ? 'active' : ''} ${isMastered ? 'mastered' : ''}`}
+                    onClick={() => applySectionRange(sec.range)}
+                  >
+                    {isMastered && <span aria-hidden="true">✓</span>}
+                    <span>{sec.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -1124,8 +1319,7 @@ export function PracticeSection({
                 disabled={isRhythmActive}
                 onClick={() => setRhythmScope('section')}
               >
-                Trecho (Comp. {sectionRange.startMeasure}–
-                {sectionRange.endMeasure})
+                Trecho ({passageLabel})
               </button>
             </div>
 
@@ -1170,7 +1364,7 @@ export function PracticeSection({
           noteStatuses={sheetNoteStatuses}
           noteBadges={sheetNoteBadges}
           sectionRange={
-            mode === 'section' ||
+            (!isWholeSongRange && (mode === 'note-by-note' || mode === 'section')) ||
             (mode === 'rhythm' && rhythmScope === 'section')
               ? sectionRange
               : null
@@ -1186,7 +1380,7 @@ export function PracticeSection({
           octaveShift={octaveShift}
           showNoteLabels={showNoteLabels}
           onNoteClick={handleNoteClick}
-          onMeasureClick={mode === 'section' ? handleMeasureClick : undefined}
+          onMeasureClick={mode !== 'rhythm' ? handleMeasureClick : undefined}
         />
 
         {/* Visual Count-In Overlay for Stage 3 */}
@@ -1212,8 +1406,8 @@ export function PracticeSection({
             <div className="focus-target-info">
               <span className="focus-caption">
                 {mode === 'section'
-                  ? `Sequência ${secState.currentStreak}/${secState.sectionNotes.length} · Comp. ${sectionRange.startMeasure}–${sectionRange.endMeasure}`
-                  : `Nota ${Math.min(nbnState.currentIndex + 1, track.notes.length)} de ${track.notes.length} · Compasso ${activeScoreNote?.measure ?? 1} · ${nbnProgressPct}%`}
+                  ? `Sequência ${secState.currentStreak}/${secState.sectionNotes.length} · ${passageLabel} · Melhor ${secState.bestStreak}`
+                  : `${passageLabel} · Nota ${Math.min(nbnState.currentIndex + 1, nbnState.notes.length)}/${nbnState.notes.length} (${nbnProgressPct}%) · Rep. #${nbnReps}`}
               </span>
               <strong className="focus-note-name">
                 {currentNoteLabel || '—'}
@@ -1257,7 +1451,7 @@ export function PracticeSection({
                 <button
                   type="button"
                   className="btn-secondary compact"
-                  disabled={nbnState.currentIndex >= track.notes.length - 1}
+                  disabled={nbnState.currentIndex >= nbnState.notes.length - 1}
                   onClick={() => {
                     const next = jumpNoteByNote(
                       nbnStateRef.current,
@@ -1271,6 +1465,20 @@ export function PracticeSection({
                   →
                 </button>
               )}
+
+              <button
+                type="button"
+                className="btn-secondary compact"
+                onClick={() =>
+                  mode === 'section'
+                    ? handleRestartSection()
+                    : handleRepeatNbn(false)
+                }
+                title="Reiniciar trecho"
+                aria-label="Reiniciar trecho"
+              >
+                ↺
+              </button>
             </div>
           </div>
 
@@ -1287,7 +1495,8 @@ export function PracticeSection({
 
           <div className={`guidance-pill state-${coachTone}`}>{guidanceText}</div>
 
-          <div className="mini-meter-wrap" aria-label="Desvio da nota alvo">
+          {/* Target Deviation Bar (Percentage-scaled with dynamic green sweet spot) */}
+          <div className="mini-meter-wrap" aria-label="Desvio da nota alvo em porcentagem">
             <span className="mini-meter-side">♭</span>
             <div className="mini-meter-track">
               <div
@@ -1295,7 +1504,7 @@ export function PracticeSection({
                 style={{ width: `${sweetWidthPercent}%` }}
               />
               <div className="mini-meter-zero" />
-              {rawCentsOff !== null && (
+              {rawDevPct !== null && (
                 <div
                   className={`mini-meter-dot dir-${activeDirection}`}
                   style={{ left: `${pointerPercent}%` }}
@@ -1305,38 +1514,8 @@ export function PracticeSection({
             <span className="mini-meter-side">♯</span>
           </div>
 
-          <div className="coach-footer-row">
-            <div
-              className="tolerance-group"
-              role="group"
-              aria-label="Precisão exigida"
-            >
-              {(['relaxed', 'balanced', 'strict'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={`tol-btn ${tolerancePreset === preset ? 'active' : ''}`}
-                  onClick={() => setTolerancePreset(preset)}
-                >
-                  {preset === 'relaxed'
-                    ? 'Livre ±35¢'
-                    : preset === 'strict'
-                      ? 'Rigoroso ±12¢'
-                      : `Padrão ±${profileConfig.defaultToleranceCents}¢`}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={
-                mode === 'section' ? handleRestartSection : handleRestartNbn
-              }
-            >
-              ↺ Reiniciar
-            </button>
-          </div>
+          {/* Dynamic Error Margin Slider (%) */}
+          {renderMarginSlider(false)}
         </section>
       )}
 
@@ -1357,27 +1536,9 @@ export function PracticeSection({
                 {activeScoreNote?.lyric ? ` · "${activeScoreNote.lyric}"` : ''}
               </strong>
             </div>
-
-            <div className="tolerance-group">
-              {(['relaxed', 'balanced', 'strict'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  disabled={isRhythmActive}
-                  className={`tol-btn ${tolerancePreset === preset ? 'active' : ''}`}
-                  onClick={() => setTolerancePreset(preset)}
-                >
-                  {preset === 'relaxed'
-                    ? '±35¢'
-                    : preset === 'strict'
-                      ? '±12¢'
-                      : `±${profileConfig.defaultToleranceCents}¢`}
-                </button>
-              ))}
-            </div>
           </div>
 
-          <div className="mini-meter-wrap" aria-label="Desvio da nota alvo">
+          <div className="mini-meter-wrap" aria-label="Desvio da nota alvo em porcentagem">
             <span className="mini-meter-side">♭</span>
             <div className="mini-meter-track">
               <div
@@ -1385,7 +1546,7 @@ export function PracticeSection({
                 style={{ width: `${sweetWidthPercent}%` }}
               />
               <div className="mini-meter-zero" />
-              {rawCentsOff !== null && (
+              {rawDevPct !== null && (
                 <div
                   className={`mini-meter-dot dir-${activeDirection}`}
                   style={{ left: `${pointerPercent}%` }}
@@ -1394,6 +1555,8 @@ export function PracticeSection({
             </div>
             <span className="mini-meter-side">♯</span>
           </div>
+
+          {renderMarginSlider(isRhythmActive)}
         </section>
       )}
 
@@ -1487,36 +1650,47 @@ export function PracticeSection({
           </section>
         )}
 
-      {/* Stage 1 Completion Card */}
-      {mode === 'note-by-note' && nbnState.completed && (
-        <section className="completion-card">
-          <div className="completion-copy">
-            <strong>Etapa 1 concluída!</strong>
-            <span>
-              {track.notes.length} notas afinadas ·{' '}
-              <strong>{nbnFirstTryPct}%</strong> de primeira (
-              {nbnState.totalErrors}{' '}
-              {nbnState.totalErrors === 1 ? 'ajuste' : 'ajustes'}).
-            </span>
-          </div>
-          <div className="completion-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleRestartNbn}
-            >
-              Repetir
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => handleSwitchMode('section')}
-            >
-              Etapa 2: Trechos →
-            </button>
-          </div>
-        </section>
-      )}
+      {/* Stage 1 Passage Completion Card (Focused on Repeat-to-Master + Next Passage) */}
+      {mode === 'note-by-note' &&
+        nbnState.completed &&
+        nbnState.notes.length > 0 && (
+          <section className="completion-card">
+            <div className="completion-copy">
+              <strong>{passageLabel} concluído!</strong>
+              <span>
+                {nbnState.notes.length} notas afinadas ·{' '}
+                <strong>{nbnFirstTryPct}%</strong> de primeira · Repetição #
+                {nbnReps}.
+              </span>
+            </div>
+            <div className="completion-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => handleRepeatNbn(true)}
+              >
+                ↺ Repetir trecho
+              </button>
+              {nextSuggestedSection ? (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => applySectionRange(nextSuggestedSection.range)}
+                >
+                  Próximo ({nextSuggestedSection.label}) →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => handleSwitchMode('section')}
+                >
+                  Testar em Sequência →
+                </button>
+              )}
+            </div>
+          </section>
+        )}
 
       {/* Stage 2 Section Mastered Card */}
       {mode === 'section' &&
@@ -1524,10 +1698,7 @@ export function PracticeSection({
         secState.sectionNotes.length > 0 && (
           <section className="completion-card">
             <div className="completion-copy">
-              <strong>
-                Trecho Comp. {sectionRange.startMeasure}–
-                {sectionRange.endMeasure} dominado!
-              </strong>
+              <strong>{passageLabel} dominado!</strong>
               <span>
                 Todas as {secState.sectionNotes.length} notas acertadas em
                 sequência limpa ({secState.attempts}{' '}
@@ -1540,7 +1711,7 @@ export function PracticeSection({
                 className="btn-secondary"
                 onClick={handleRestartSection}
               >
-                Repetir
+                ↺ Repetir
               </button>
               {nextSuggestedSection ? (
                 <button
@@ -1579,9 +1750,11 @@ export function PracticeSection({
         >
           {isPlayingPreview
             ? '■ Parar áudio'
-            : mode === 'section'
-              ? '▶ Ouvir trecho'
-              : '▶ Ouvir melodia'}
+            : isWholeSongRange && mode !== 'rhythm'
+              ? '▶ Ouvir melodia'
+              : mode === 'rhythm' && rhythmScope === 'full'
+                ? '▶ Ouvir melodia'
+                : '▶ Ouvir trecho'}
         </button>
 
         {mode === 'rhythm' ? (

@@ -22,18 +22,19 @@ export function NoteDisplay({
   const noteParts = hasNote ? formatMidiNote(pitchInfo.midi, notation) : null;
   const zone = hasNote ? pitchInfo.zone : 'idle';
   const direction = hasNote ? pitchInfo.direction : 'idle';
-  const roundedCents = hasNote ? Math.round(pitchInfo.cents) : 0;
+  const roundedDev = hasNote ? Math.round(pitchInfo.deviationPercent) : 0;
+  const accuracy = hasNote ? pitchInfo.accuracyPercent : 0;
 
   const isFlat = hasNote && direction === 'flat';
   const isSharp = hasNote && direction === 'sharp';
   const isInTune = hasNote && direction === 'in-tune';
   const isFar = hasNote && zone === 'far';
 
-  const signedCents = !hasNote
-    ? '— ¢'
-    : roundedCents === 0
-      ? '0 ¢'
-      : `${roundedCents > 0 ? '+' : ''}${roundedCents} ¢`;
+  const signedDev = !hasNote
+    ? '— %'
+    : roundedDev === 0
+      ? '0%'
+      : `${roundedDev > 0 ? '+' : ''}${roundedDev}%`;
 
   let actionLabel = 'Aguardando som';
   if (!isListening) {
@@ -41,13 +42,13 @@ export function NoteDisplay({
   } else if (!hasNote) {
     actionLabel = 'Cante ou toque uma nota...';
   } else if (signalState === 'holding') {
-    actionLabel = `Última nota · ${signedCents}`;
+    actionLabel = `Última nota · ${accuracy}% precisão`;
   } else if (isInTune) {
-    actionLabel = `✓ AFINADO · ${signedCents}`;
+    actionLabel = `✓ AFINADO · ${accuracy}%`;
   } else if (isFlat) {
-    actionLabel = `↑ SUBA O TOM · ${signedCents}`;
+    actionLabel = `↑ SUBA O TOM · ${signedDev}`;
   } else {
-    actionLabel = `${signedCents} · DESÇA O TOM ↓`;
+    actionLabel = `${signedDev} · DESÇA O TOM ↓`;
   }
 
   return (

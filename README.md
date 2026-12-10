@@ -15,11 +15,12 @@ Ferramenta interativa **mobile-first** de afinação e estudo musical para **can
 
 ### 3. Estúdio de Treino (`#treino`)
 - **Partitura tradicional com foco visual:** renderização SVG em pauta de 5 linhas (Clave de Sol e Clave de Fá, armadura, compasso, linhas suplementares, acidentes, pausas e letras) com **hierarquia de opacidade** (nota alvo 100% em destaque, contexto translúcido), marcador de afinação ao vivo projetado na pauta e toque em qualquer nota para ouvir o tom.
-- **Ajuste de Oitava e Tom por música:** troca rápida de oitava (`−2 8ª`, `−1 8ª Grave`, `Original`, `+1 8ª Aguda`, `+2 8ª` ou `8ª Livre`) para adaptar qualquer repertório a vozes masculinas/femininas, além de transposição fina em **tons e meios-tons** (`−1 tom`, `−½`, `+½`, `+1 tom`), atualizando partitura, armadura, áudio de referência, extensão exibida e validação ao vivo (salvo automaticamente por música).
-- **Progressão em 3 etapas sobre a mesma música:**
-  1. **Nota por Nota:** aguarda afinação correta (tolerância calibrável `±12¢` / `Padrão` / `±35¢`, transposição de oitava `-2..+2` ou `8ª Livre`), avança automaticamente no acerto, exige re-articulação em notas repetidas e bloqueia no erro até corrigir.
-  2. **Por Trechos:** isola frases sugeridas ou intervalo livre de compassos e exige acerto limpo de todas as notas em sequência (erros sustentados reiniciam o trecho até dominar a passagem).
-  3. **Tempo & Ritmo:** metrônomo com contagem de 1 compasso, andamento ajustável (`60%–100%` BPM), playhead contínuo e avaliação completa de **Afinação + Entrada (`cedo`/`no tempo`/`tarde`) + Duração**, com relatório final e atalho direto para reforçar compassos fracos na Etapa 2.
+- **Ajuste de Oitava e Tom em menu flutuante:** botão `⚙ Oitava e Tom` abre menu discreto para escolher oitava (`−2 8ª`, `−1 8ª Grave`, `Original`, `+1 8ª Aguda`, `+2 8ª` ou `8ª Livre`) e ajustar o tom em tons/meios-tons (`−1 tom`, `−½`, `+½`, `+1 tom`), com teste de tom, visualização da extensão resultante e salvamento automático por música.
+- **Margem de erro dinâmica em `%` (sem cents):** controle deslizante contínuo de `±15%` (rigoroso) até `±100%` (livre) que ajusta em tempo real a zona verde no medidor, tolerância de afinação, tempo de confirmação e tolerância a vibrato.
+- **Progressão em 3 etapas sobre a mesma música (com tamanho de trecho configurável):**
+  1. **Nota por Nota (por trecho):** escolha o tamanho do trecho (`1`, `2`, `4`, `8` compassos, intervalo livre ou música inteira), treine nota por nota com avanço automático no acerto e bloqueio no erro, e repita o trecho quantas vezes quiser até dominar.
+  2. **Sequência (Por Trechos):** exige acerto limpo de todas as notas do trecho em sequência (erros sustentados reiniciam o trecho até dominar a passagem).
+  3. **Tempo & Ritmo:** metrônomo com contagem de 1 compasso, andamento ajustável (`60%–100%` BPM), playhead contínuo e avaliação completa de **Afinação + Entrada (`cedo`/`no tempo`/`tarde`) + Duração**, com relatório final e atalho direto para reforçar compassos fracos.
 
 ## Desenvolvimento Local
 

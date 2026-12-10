@@ -19,6 +19,10 @@ export interface PitchInfo {
   noteIndex: number;
   octave: number;
   cents: number;
+  /** Signed deviation as percentage of half-semitone boundary (-100% .. +100%). */
+  deviationPercent: number;
+  /** Tuning precision score from 0% (halfway to neighbor note) to 100% (exact pitch). */
+  accuracyPercent: number;
   targetFrequency: number;
   zone: TuningZone;
   direction: TuningDirection;
@@ -26,6 +30,19 @@ export interface PitchInfo {
 
 export const IN_TUNE_THRESHOLD_CENTS = 8;
 export const CLOSE_THRESHOLD_CENTS = 25;
+
+export function centsToDeviationPercent(cents: number): number {
+  return (cents / 50) * 100;
+}
+
+export function centsToAccuracyPercent(cents: number): number {
+  return Math.max(0, Math.min(100, Math.round(100 - Math.abs(cents) * 2)));
+}
+
+export function marginPercentToCents(marginPercent: number): number {
+  const clamped = Math.max(10, Math.min(100, marginPercent));
+  return Math.round((clamped / 100) * 50);
+}
 
 const LETTER_NOTES: ReadonlyArray<{ base: string; accidental: string }> = [
   { base: 'C', accidental: '' },
@@ -113,6 +130,8 @@ export function frequencyToPitchInfo(
     noteIndex,
     octave,
     cents,
+    deviationPercent: centsToDeviationPercent(cents),
+    accuracyPercent: centsToAccuracyPercent(cents),
     targetFrequency,
     zone,
     direction,

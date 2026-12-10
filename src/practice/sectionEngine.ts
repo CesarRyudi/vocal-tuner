@@ -7,6 +7,8 @@ import {
   type PitchMatchResult,
 } from './pitchMatch';
 
+export type ChunkSizeOption = 1 | 2 | 4 | 8 | 'all';
+
 export interface SuggestedSection {
   id: string;
   label: string;
@@ -73,13 +75,28 @@ export function formatSectionKey(range: MeasureRange): string {
   return `${range.startMeasure}-${range.endMeasure}`;
 }
 
-export function buildSuggestedSections(totalMeasures: number): SuggestedSection[] {
+export function buildSuggestedSections(
+  totalMeasures: number,
+  chunkSize: ChunkSizeOption = 2,
+): SuggestedSection[] {
   const safeTotal = Math.max(1, totalMeasures);
-  const chunkSize = safeTotal <= 8 ? 2 : safeTotal <= 16 ? 4 : Math.ceil(safeTotal / 6);
+
+  if (chunkSize === 'all' || safeTotal <= 1) {
+    const range: MeasureRange = { startMeasure: 1, endMeasure: safeTotal };
+    return [
+      {
+        id: formatSectionKey(range),
+        label: safeTotal === 1 ? 'Comp. 1' : `Inteira (1–${safeTotal})`,
+        range,
+      },
+    ];
+  }
+
+  const step = Math.max(1, chunkSize);
   const result: SuggestedSection[] = [];
 
-  for (let start = 1; start <= safeTotal; start += chunkSize) {
-    const end = Math.min(safeTotal, start + chunkSize - 1);
+  for (let start = 1; start <= safeTotal; start += step) {
+    const end = Math.min(safeTotal, start + step - 1);
     const range: MeasureRange = { startMeasure: start, endMeasure: end };
     result.push({
       id: formatSectionKey(range),

@@ -90,10 +90,11 @@ export function jumpNoteByNote(
 ): NoteByNoteState {
   if (state.notes.length === 0) return state;
   const idx = Math.max(0, Math.min(state.notes.length - 1, targetIndex));
+  const targetGlobalIdx = state.notes[idx].index;
   const nextStatuses: Record<number, 'hit' | 'active-error'> = {};
   for (const [k, v] of Object.entries(state.noteStatuses)) {
     const num = Number(k);
-    if (num < idx && v === 'hit') {
+    if (num < targetGlobalIdx && v === 'hit') {
       nextStatuses[num] = 'hit';
     }
   }
@@ -113,6 +114,15 @@ export function jumpNoteByNote(
     lastMatch: null,
     holdProgress: 0,
   };
+}
+
+export function jumpNoteByGlobalIndex(
+  state: NoteByNoteState,
+  globalNoteIndex: number,
+): NoteByNoteState {
+  const localIdx = state.notes.findIndex((n) => n.index === globalNoteIndex);
+  if (localIdx === -1) return state;
+  return jumpNoteByNote(state, localIdx);
 }
 
 export function stepNoteByNote(

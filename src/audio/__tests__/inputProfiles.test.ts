@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { INPUT_PROFILES } from '../inputProfiles';
+import {
+  computeCalibratedPracticeParams,
+  INPUT_PROFILES,
+} from '../inputProfiles';
 import { YinPitchDetector } from '../pitchDetector';
 import { VocalPitchSmoother } from '../pitchSmoother';
 
@@ -52,5 +55,18 @@ describe('Input profiles (voice vs instrument)', () => {
     smoother.update(466.16, 25);
     const f3 = smoother.update(466.16, 50);
     expect(f3.midiFloat).toBeCloseTo(70, 1);
+  });
+
+  it('scales tolerance, hold speed, and vibrato grace dynamically from error margin %', () => {
+    const strict = computeCalibratedPracticeParams(20, 'voice');
+    const comfortable = computeCalibratedPracticeParams(70, 'voice');
+    const relaxed = computeCalibratedPracticeParams(95, 'voice');
+
+    expect(strict.toleranceCents).toBeLessThan(comfortable.toleranceCents);
+    expect(comfortable.toleranceCents).toBeLessThan(relaxed.toleranceCents);
+    // More relaxed margin also confirms faster and tolerates more vibrato/attack
+    expect(relaxed.holdConfirmMs).toBeLessThan(strict.holdConfirmMs);
+    expect(relaxed.holdDropoutGraceMs).toBeGreaterThan(strict.holdDropoutGraceMs);
+    expect(relaxed.attackGraceMs).toBeGreaterThan(strict.attackGraceMs);
   });
 });

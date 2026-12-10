@@ -26,17 +26,17 @@ export function TuningMeter({
     ? formatMidiNote(pitchInfo.midi, notation).full
     : 'Alvo';
 
-  // Position of the singer's voice along the -50..+50 cents track (0%..100%)
+  // Position of the voice/instrument along the -100%..+100% half-semitone track
   const pointerPercent = 50 + cents;
   const fillLeftPercent = cents < 0 ? pointerPercent : 50;
   const fillWidthPercent = Math.abs(cents);
-  const sweetSpotWidthPercent = IN_TUNE_THRESHOLD_CENTS * 2; // 16% of track
+  const sweetSpotWidthPercent = IN_TUNE_THRESHOLD_CENTS * 2;
 
   return (
     <section
       className={`meter-card ${isHolding ? 'holding' : ''}`}
       data-direction={direction}
-      aria-label="Medidor de desvio da nota em cents"
+      aria-label="Medidor de desvio da nota em porcentagem"
     >
       <div className="meter-header">
         <span className={`meter-side flat ${direction === 'flat' ? 'active' : ''}`}>
@@ -53,14 +53,12 @@ export function TuningMeter({
       </div>
 
       <div className="precision-bar">
-        {/* Green ±8¢ center lock zone */}
         <div
           className={`precision-sweetspot ${direction === 'in-tune' ? 'locked' : ''}`}
           style={{ width: `${sweetSpotWidthPercent}%` }}
           aria-hidden="true"
         />
 
-        {/* Scale ticks */}
         <div className="precision-ticks" aria-hidden="true">
           {TICKS.map((val) => (
             <span
@@ -71,7 +69,6 @@ export function TuningMeter({
           ))}
         </div>
 
-        {/* Center-anchored directional fill bar showing distance from target */}
         {hasPitch && (
           <div
             className="precision-fill"
@@ -83,10 +80,8 @@ export function TuningMeter({
           />
         )}
 
-        {/* Fixed target center line */}
         <div className="precision-zero-line" aria-hidden="true" />
 
-        {/* Moving voice indicator puck */}
         <div
           className={`precision-puck ${hasPitch ? 'visible' : ''}`}
           style={{ left: `${pointerPercent}%` }}
@@ -95,11 +90,11 @@ export function TuningMeter({
       </div>
 
       <div className="precision-scale-labels" aria-hidden="true">
-        <span>-50¢</span>
-        <span>-25</span>
-        <span>0</span>
-        <span>+25</span>
-        <span>+50¢</span>
+        <span>-100%</span>
+        <span>-50%</span>
+        <span>0%</span>
+        <span>+50%</span>
+        <span>+100%</span>
       </div>
     </section>
   );
