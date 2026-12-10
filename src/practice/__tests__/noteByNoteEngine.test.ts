@@ -133,11 +133,12 @@ describe('noteByNoteEngine', () => {
     expect(state.totalErrors).toBe(0);
   });
 
-  it('confirms consecutive identical notes continuously without requiring silence or re-articulation', () => {
+  it('prevents cascading repeated identical notes on a single hold while still confirming when sustained', () => {
     const notes = [makeNote(0, 64), makeNote(1, 64)]; // E4 -> E4 (like Ode to Joy)
+    const cfg = { ...DEFAULT_CFG, repeatHoldCooldownMs: 200 };
     let state = createNoteByNoteState(notes);
 
-    // 4 frames (100ms) -> confirms note 0 and advances to note 1 without skipping it
+    // 4 frames (100ms) -> confirms note 0 and starts repeat cooldown
     for (let i = 0; i < 4; i++) {
       state = stepNoteByNote(
         state,
@@ -147,17 +148,16 @@ describe('noteByNoteEngine', () => {
           signalState: 'active',
           onsetDetected: i === 0,
         },
-        DEFAULT_CFG,
+        cfg,
       ).state;
     }
 
     expect(state.currentIndex).toBe(1);
     expect(state.completed).toBe(false);
     expect(state.noteStatuses[0]).toBe('hit');
-    expect(state.holdAccumMs).toBe(0);
 
-    // Continuing on E4 with NO silence/onset for another 100ms (4 frames) confirms note 1
-    for (let i = 4; i < 8; i++) {
+    // Holding slightly longer (6 more frames = 150ms < 200ms cooldown) must NOT skip note 1
+    for (let i = 4; i < 10; i++) {
       state = stepNoteByNote(
         state,
         {
@@ -166,7 +166,23 @@ describe('noteByNoteEngine', () => {
           signalState: 'active',
           onsetDetected: false,
         },
-        DEFAULT_CFG,
+        cfg,
+      ).state;
+    }
+    expect(state.completed).toBe(false);
+    expect(state.currentIndex).toBe(1);
+
+    // Continuing on E4 past the cooldown + full holdConfirmMs confirms note 1 without stopping
+    for (let i = 10; i < 16; i++) {
+      state = stepNoteByNote(
+        state,
+        {
+          timestampMs: i * 25,
+          midiFloat: 64.0,
+          signalState: 'active',
+          onsetDetected: false,
+        },
+        cfg,
       ).state;
     }
 

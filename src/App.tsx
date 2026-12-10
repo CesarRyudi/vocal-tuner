@@ -23,12 +23,16 @@ import { TunerSection } from './sections/TunerSection';
 
 const STORAGE_KEY = 'vocal-tuner-prefs-v1';
 
+export type VoiceGender = 'male' | 'female';
+
 interface StoredPrefs {
   notation: NotationMode;
   smoothing: SmoothingPreset;
   a4Hz: number;
   inputProfile: InputProfile;
   errorMarginPercent: number;
+  voiceGender: VoiceGender | null;
+  anyOctave: boolean;
 }
 
 function loadPrefs(): StoredPrefs {
@@ -41,11 +45,17 @@ function loadPrefs(): StoredPrefs {
         a4Hz: 440,
         inputProfile: 'voice',
         errorMarginPercent: INPUT_PROFILES.voice.defaultMarginPercent,
+        voiceGender: null,
+        anyOctave: false,
       };
     }
     const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
     const inputProfile: InputProfile =
       parsed.inputProfile === 'instrument' ? 'instrument' : 'voice';
+    const voiceGender: VoiceGender | null =
+      parsed.voiceGender === 'male' || parsed.voiceGender === 'female'
+        ? parsed.voiceGender
+        : null;
     return {
       notation: parsed.notation === 'solfege' ? 'solfege' : 'letter',
       smoothing: parsed.smoothing === 'smooth' ? 'smooth' : 'normal',
@@ -62,6 +72,8 @@ function loadPrefs(): StoredPrefs {
         parsed.errorMarginPercent <= MAX_MARGIN_PERCENT
           ? Math.round(parsed.errorMarginPercent)
           : INPUT_PROFILES[inputProfile].defaultMarginPercent,
+      voiceGender,
+      anyOctave: Boolean(parsed.anyOctave),
     };
   } catch {
     return {
@@ -70,6 +82,8 @@ function loadPrefs(): StoredPrefs {
       a4Hz: 440,
       inputProfile: 'voice',
       errorMarginPercent: INPUT_PROFILES.voice.defaultMarginPercent,
+      voiceGender: null,
+      anyOctave: false,
     };
   }
 }
@@ -296,6 +310,11 @@ export function App() {
             a4Hz={prefs.a4Hz}
             inputProfile={prefs.inputProfile}
             errorMarginPercent={prefs.errorMarginPercent}
+            defaultOctaveShift={prefs.voiceGender === 'male' ? -1 : 0}
+            anyOctave={prefs.anyOctave}
+            onChangeAnyOctave={(nextAnyOctave) =>
+              setPrefs((prev) => ({ ...prev, anyOctave: nextAnyOctave }))
+            }
             onChangeErrorMargin={(margin) =>
               setPrefs((prev) => ({
                 ...prev,
@@ -321,6 +340,77 @@ export function App() {
           />
         )}
       </div>
+
+      {/* First-open Voice Profile Onboarding Modal */}
+      {prefs.voiceGender === null && (
+        <div className="modal-backdrop" role="presentation">
+          <div
+            className="transpose-modal onboarding-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configuração inicial de voz"
+          >
+            <div className="modal-header">
+              <div>
+                <h3>Qual é o seu tipo de voz?</h3>
+                <p>
+                  Usamos isso para ajustar automaticamente a oitava das
+                  partituras. Você pode mudar depois a qualquer momento.
+                </p>
+              </div>
+            </div>
+
+            <div className="onboarding-gender-grid">
+              <button
+                type="button"
+                className="onboarding-choice-card"
+                onClick={() =>
+                  setPrefs((prev) => ({ ...prev, voiceGender: 'male' }))
+                }
+              >
+                <span className="onboarding-choice-icon" aria-hidden="true">
+                  ♂
+                </span>
+                <strong>Homem</strong>
+                <small>Ajusta automaticamente −1 oitava</small>
+              </button>
+
+              <button
+                type="button"
+                className="onboarding-choice-card"
+                onClick={() =>
+                  setPrefs((prev) => ({ ...prev, voiceGender: 'female' }))
+                }
+              >
+                <span className="onboarding-choice-icon" aria-hidden="true">
+                  ♀
+                </span>
+                <strong>Mulher</strong>
+                <small>Mantém a oitava original</small>
+              </button>
+            </div>
+
+            <label className="onboarding-any-octave-toggle">
+              <input
+                type="checkbox"
+                checked={prefs.anyOctave}
+                onChange={(e) =>
+                  setPrefs((prev) => ({
+                    ...prev,
+                    anyOctave: e.target.checked,
+                  }))
+                }
+              />
+              <div>
+                <strong>Oitava independente (qualquer oitava)</strong>
+                <small>
+                  Aceita a nota certa em qualquer oitava, grave ou aguda.
+                </small>
+              </div>
+            </label>
+          </div>
+        </div>
+      )}
 
       <SectionNav
         activeSection={activeSection}

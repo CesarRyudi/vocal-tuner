@@ -2990,3 +2990,91 @@ button {
   color: var(--text-primary);
 }
 
+/* First-Open Voice Gender Onboarding Modal & Any-Octave Toggle */
+.onboarding-modal {
+  max-width: 420px;
+}
+
+.onboarding-gender-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.onboarding-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 18px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  text-align: center;
+  transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.onboarding-choice-card:hover {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.onboarding-choice-card:active {
+  transform: scale(0.97);
+}
+
+.onboarding-choice-icon {
+  font-size: 1.8rem;
+  line-height: 1;
+  color: #6ee7b7;
+}
+
+.onboarding-choice-card strong {
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.onboarding-choice-card small {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.onboarding-any-octave-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 13px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  cursor: pointer;
+}
+
+.onboarding-any-octave-toggle input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: #38bdf8;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.onboarding-any-octave-toggle strong {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.onboarding-any-octave-toggle small {
+  display: block;
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+

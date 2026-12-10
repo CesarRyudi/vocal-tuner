@@ -16,6 +16,8 @@ export interface PracticeAudioSample {
 export interface NoteByNoteConfig {
   toleranceCents: number;
   holdConfirmMs: number;
+  /** Cooldown (ms) before a sustained note begins confirming a consecutive identical pitch (cleared immediately on silence or new onset). */
+  repeatHoldCooldownMs?: number;
   holdDropoutGraceMs: number;
   attackGraceMs: number;
   octaveShift: number;
@@ -32,6 +34,7 @@ export interface NoteByNoteState {
   notes: ScoreNote[];
   currentIndex: number;
   completed: boolean;
+  samePitchCooldownMs: number;
   holdAccumMs: number;
   holdDropoutMs: number;
   wrongAccumMs: number;
@@ -64,6 +67,7 @@ export function createNoteByNoteState(
     notes,
     currentIndex: safeIndex,
     completed: notes.length === 0,
+    samePitchCooldownMs: 0,
     holdAccumMs: 0,
     holdDropoutMs: 0,
     wrongAccumMs: 0,
@@ -97,6 +101,7 @@ export function jumpNoteByNote(
     ...state,
     currentIndex: idx,
     completed: false,
+    samePitchCooldownMs: 0,
     holdAccumMs: 0,
     holdDropoutMs: 0,
     wrongAccumMs: 0,
@@ -147,6 +152,7 @@ export function stepNoteByNote(
       state: {
         ...prev,
         lastTimestampMs: sample.timestampMs,
+        samePitchCooldownMs: 0,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: keepHold ? nextHoldDropout : 0,
         wrongAccumMs: 0,
@@ -171,6 +177,26 @@ export function stepNoteByNote(
 
   // Note matches within calibrated tolerance
   if (match.isMatch) {
+    // Brief cooldown after hitting an identical pitch so sustaining one note
+    // doesn't immediately cascade through all consecutive repeated notes.
+    // A fresh acoustic attack (onsetDetected) cancels the cooldown right away.
+    if (prev.samePitchCooldownMs > 0 && !sample.onsetDetected) {
+      const remainingCooldown = Math.max(0, prev.samePitchCooldownMs - dtMs);
+      if (remainingCooldown > 0) {
+        return {
+          state: {
+            ...prev,
+            samePitchCooldownMs: remainingCooldown,
+            lastTimestampMs: sample.timestampMs,
+            liveState: 'waiting',
+            lastMatch: match,
+            holdProgress: 0,
+          },
+          event: 'none',
+        };
+      }
+    }
+
     const nextHoldAccum = prev.holdAccumMs + dtMs;
     const holdProgress = Math.min(
       1,
@@ -179,8 +205,6 @@ export function stepNoteByNote(
 
     if (nextHoldAccum >= config.holdConfirmMs) {
       // Confirmed hit! Advance automatically to the next note.
-      // Resetting holdAccumMs to 0 guarantees consecutive identical notes each
-      // require a full holdConfirmMs window without forcing the singer to stop.
       const nextStatuses: Record<number, 'hit' | 'active-error'> = {
         ...prev.noteStatuses,
         [targetNote.index]: 'hit',
@@ -188,12 +212,17 @@ export function stepNoteByNote(
       const isFirstTry = prev.currentNoteErrors === 0;
       const nextIndex = prev.currentIndex + 1;
       const isDone = nextIndex >= prev.notes.length;
+      const nextNote = !isDone ? prev.notes[nextIndex] : null;
+      const samePitchAsPrev =
+        nextNote !== null && nextNote.midi === targetNote.midi;
+      const repeatCooldown = config.repeatHoldCooldownMs ?? 320;
 
       return {
         state: {
           ...prev,
           currentIndex: isDone ? prev.currentIndex : nextIndex,
           completed: isDone,
+          samePitchCooldownMs: samePitchAsPrev ? repeatCooldown : 0,
           holdAccumMs: 0,
           holdDropoutMs: 0,
           wrongAccumMs: 0,
@@ -219,6 +248,7 @@ export function stepNoteByNote(
     return {
       state: {
         ...prev,
+        samePitchCooldownMs: 0,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: 0,
         wrongAccumMs: 0,
@@ -280,6 +310,7 @@ export function stepNoteByNote(
   return {
     state: {
       ...prev,
+      samePitchCooldownMs: 0,
       holdAccumMs: 0,
       holdDropoutMs: 0,
       wrongAccumMs: nextWrongAccum,

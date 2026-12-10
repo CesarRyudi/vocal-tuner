@@ -18,6 +18,8 @@ export interface InputProfileConfig {
   defaultToleranceCents: number;
   /** Minimum sustained in-tune duration (ms) to validate a note in Note-by-Note / Section mode. */
   holdConfirmMs: number;
+  /** Cooldown (ms) before a continuously sustained note begins confirming a repeated identical note. */
+  repeatHoldCooldownMs: number;
   /** Grace window (ms) for initial pitch scoop/attack before counting a wrong note. */
   attackGraceMs: number;
   /** Brief tolerance (ms) for vibrato dips inside a hold window without resetting progress. */
@@ -27,6 +29,7 @@ export interface InputProfileConfig {
 export interface CalibratedPracticeParams {
   toleranceCents: number;
   holdConfirmMs: number;
+  repeatHoldCooldownMs: number;
   attackGraceMs: number;
   holdDropoutGraceMs: number;
 }
@@ -50,7 +53,8 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     defaultSmoothing: 'normal',
     defaultMarginPercent: 70,
     defaultToleranceCents: 35,
-    holdConfirmMs: 215,
+    holdConfirmMs: 295,
+    repeatHoldCooldownMs: 320,
     attackGraceMs: 360,
     holdDropoutGraceMs: 95,
   },
@@ -69,7 +73,8 @@ export const INPUT_PROFILES: Record<InputProfile, InputProfileConfig> = {
     defaultSmoothing: 'fast',
     defaultMarginPercent: 45,
     defaultToleranceCents: 23,
-    holdConfirmMs: 190,
+    holdConfirmMs: 260,
+    repeatHoldCooldownMs: 260,
     attackGraceMs: 240,
     holdDropoutGraceMs: 60,
   },
@@ -94,7 +99,8 @@ export function computeCalibratedPracticeParams(
   if (profile === 'instrument') {
     return {
       toleranceCents,
-      holdConfirmMs: Math.round(220 - ease * 80), // 220ms strict .. 140ms relaxed
+      holdConfirmMs: Math.round(300 - ease * 110), // 300ms strict .. 190ms relaxed
+      repeatHoldCooldownMs: 260,
       attackGraceMs: Math.round(180 + ease * 180), // 180ms .. 360ms
       holdDropoutGraceMs: Math.round(40 + ease * 60), // 40ms .. 100ms
     };
@@ -102,7 +108,8 @@ export function computeCalibratedPracticeParams(
 
   return {
     toleranceCents,
-    holdConfirmMs: Math.round(280 - ease * 100), // 280ms strict .. 180ms relaxed
+    holdConfirmMs: Math.round(380 - ease * 130), // 380ms strict .. 250ms relaxed
+    repeatHoldCooldownMs: 320,
     attackGraceMs: Math.round(240 + ease * 240), // 240ms .. 480ms
     holdDropoutGraceMs: Math.round(55 + ease * 95), // 55ms .. 150ms
   };

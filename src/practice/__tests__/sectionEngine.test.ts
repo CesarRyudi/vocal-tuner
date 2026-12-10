@@ -183,17 +183,18 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
     expect(Object.keys(state.noteStatuses)).toHaveLength(0);
   });
 
-  it('confirms consecutive identical notes continuously without requiring silence or re-articulation', () => {
+  it('prevents cascading repeated identical notes on a single hold while still confirming when sustained', () => {
     const allNotes = [makeNote(0, 64, 1), makeNote(1, 64, 1)]; // E4 -> E4
+    const cfg = { ...CFG, repeatHoldCooldownMs: 200 };
     let state = createSectionPracticeState(allNotes, {
       startMeasure: 1,
       endMeasure: 1,
     });
 
-    // Hold E4 continuously for 200ms (8 frames of 25ms) with no silence or new onset
+    // Hold E4 for 10 frames (250ms): confirms note 0 (100ms), stays in cooldown for 150ms without skipping note 1
     let hitCount = 0;
     let passed = false;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 10; i++) {
       const res = stepSectionPractice(
         state,
         {
@@ -202,7 +203,7 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
           signalState: 'active',
           onsetDetected: i === 0,
         },
-        CFG,
+        cfg,
       );
       state = res.state;
       if (res.event === 'note-hit') hitCount += 1;
@@ -210,6 +211,25 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
     }
 
     expect(hitCount).toBe(1);
+    expect(passed).toBe(false);
+    expect(state.position).toBe(1);
+
+    // Continue holding E4 past the remaining cooldown + holdConfirmMs -> passes smoothly
+    for (let i = 10; i < 16; i++) {
+      const res = stepSectionPractice(
+        state,
+        {
+          timestampMs: i * 25,
+          midiFloat: 64.0,
+          signalState: 'active',
+          onsetDetected: false,
+        },
+        cfg,
+      );
+      state = res.state;
+      if (res.event === 'section-passed') passed = true;
+    }
+
     expect(passed).toBe(true);
     expect(state.passed).toBe(true);
     expect(state.bestStreak).toBe(2);

@@ -18,6 +18,8 @@ export interface SuggestedSection {
 export interface SectionConfig {
   toleranceCents: number;
   holdConfirmMs: number;
+  /** Cooldown (ms) before a sustained note begins confirming a consecutive identical pitch (cleared immediately on silence or new onset). */
+  repeatHoldCooldownMs?: number;
   holdDropoutGraceMs: number;
   attackGraceMs: number;
   /** Grace window after hitting a note so release tail of the previous pitch does not falsely reset the streak. */
@@ -49,6 +51,7 @@ export interface SectionPracticeState {
   attempts: number;
   currentStreak: number;
   bestStreak: number;
+  samePitchCooldownMs: number;
   previousCompletedMidi: number | null;
   transitionGraceUntilMs: number;
   resetResumeAtMs: number | null;
@@ -166,6 +169,7 @@ export function createSectionPracticeState(
     attempts: 1,
     currentStreak: 0,
     bestStreak: 0,
+    samePitchCooldownMs: 0,
     previousCompletedMidi: null,
     transitionGraceUntilMs: 0,
     resetResumeAtMs: null,
@@ -216,6 +220,7 @@ export function stepSectionPractice(
         ...prev,
         position: 0,
         currentStreak: 0,
+        samePitchCooldownMs: 0,
         previousCompletedMidi: null,
         transitionGraceUntilMs: 0,
         resetResumeAtMs: null,
@@ -246,6 +251,7 @@ export function stepSectionPractice(
       state: {
         ...prev,
         lastTimestampMs: sample.timestampMs,
+        samePitchCooldownMs: 0,
         previousCompletedMidi: null,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: keepHold ? nextHoldDropout : 0,
@@ -273,6 +279,25 @@ export function stepSectionPractice(
 
   // Target pitch matched!
   if (match.isMatch) {
+    // Brief cooldown after hitting an identical pitch so sustaining one note
+    // doesn't immediately cascade through all consecutive repeated notes.
+    if (prev.samePitchCooldownMs > 0 && !sample.onsetDetected) {
+      const remainingCooldown = Math.max(0, prev.samePitchCooldownMs - dtMs);
+      if (remainingCooldown > 0) {
+        return {
+          state: {
+            ...prev,
+            samePitchCooldownMs: remainingCooldown,
+            lastTimestampMs: sample.timestampMs,
+            liveState: 'waiting',
+            lastMatch: match,
+            holdProgress: 0,
+          },
+          event: 'none',
+        };
+      }
+    }
+
     const nextHoldAccum = prev.holdAccumMs + dtMs;
     const holdProgress = Math.min(
       1,
@@ -288,6 +313,10 @@ export function stepSectionPractice(
       const nextStreak = prev.currentStreak + 1;
       const bestStreak = Math.max(prev.bestStreak, nextStreak);
       const isPassed = nextPos >= prev.sectionNotes.length;
+      const nextNote = !isPassed ? prev.sectionNotes[nextPos] : null;
+      const samePitchAsPrev =
+        nextNote !== null && nextNote.midi === targetNote.midi;
+      const repeatCooldown = config.repeatHoldCooldownMs ?? 320;
 
       return {
         state: {
@@ -296,6 +325,7 @@ export function stepSectionPractice(
           passed: isPassed,
           currentStreak: nextStreak,
           bestStreak,
+          samePitchCooldownMs: samePitchAsPrev ? repeatCooldown : 0,
           previousCompletedMidi: targetNote.midi,
           transitionGraceUntilMs: sample.timestampMs + transitionTailGraceMs,
           holdAccumMs: 0,
@@ -315,6 +345,7 @@ export function stepSectionPractice(
     return {
       state: {
         ...prev,
+        samePitchCooldownMs: 0,
         previousCompletedMidi: null,
         holdAccumMs: nextHoldAccum,
         holdDropoutMs: 0,
@@ -394,6 +425,7 @@ export function stepSectionPractice(
       state: {
         ...prev,
         attempts: prev.attempts + 1,
+        samePitchCooldownMs: 0,
         previousCompletedMidi: null,
         resetResumeAtMs: sample.timestampMs + resetFeedbackMs,
         holdAccumMs: 0,
@@ -417,6 +449,7 @@ export function stepSectionPractice(
   return {
     state: {
       ...prev,
+      samePitchCooldownMs: 0,
       holdAccumMs: 0,
       holdDropoutMs: 0,
       wrongAccumMs: nextWrongAccum,
