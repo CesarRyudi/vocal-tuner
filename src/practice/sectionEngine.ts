@@ -217,6 +217,129 @@ export function buildSuggestedSections(
   return result;
 }
 
+export interface NoteWindow {
+  /** 0-based inclusive start index inside track.notes */
+  startIndex: number;
+  /** Number of notes in this drill window (e.g. 2 for interval drill, 3, 4, 6, 8...) */
+  count: number;
+}
+
+export interface SuggestedNoteWindow {
+  id: string;
+  label: string;
+  window: NoteWindow;
+}
+
+export function normalizeNoteWindow(
+  window: NoteWindow,
+  totalNotes: number,
+): NoteWindow {
+  if (totalNotes <= 0) return { startIndex: 0, count: Math.max(1, Math.round(window.count)) };
+  const safeCount = Math.max(1, Math.min(totalNotes, Math.round(window.count)));
+  const safeStart = Math.max(0, Math.min(totalNotes - 1, Math.round(window.startIndex)));
+  return { startIndex: safeStart, count: safeCount };
+}
+
+export function extractNoteWindow(
+  allNotes: ScoreNote[],
+  window: NoteWindow,
+): ScoreNote[] {
+  if (allNotes.length === 0) return [];
+  const norm = normalizeNoteWindow(window, allNotes.length);
+  return allNotes.slice(norm.startIndex, norm.startIndex + norm.count);
+}
+
+export function formatNoteWindowLabel(
+  window: NoteWindow,
+  totalNotes: number,
+): string {
+  if (totalNotes <= 0) return '0 notas';
+  const norm = normalizeNoteWindow(window, totalNotes);
+  const startNum = norm.startIndex + 1;
+  const endNum = Math.min(totalNotes, norm.startIndex + norm.count);
+  if (startNum === endNum) return `Nota ${startNum}`;
+  return `Notas ${startNum}–${endNum}`;
+}
+
+export function getNextNoteWindow(
+  current: NoteWindow,
+  totalNotes: number,
+): NoteWindow | null {
+  if (totalNotes <= 0) return null;
+  const norm = normalizeNoteWindow(current, totalNotes);
+  const nextStart = norm.startIndex + norm.count;
+  if (nextStart >= totalNotes) return null;
+  return { startIndex: nextStart, count: norm.count };
+}
+
+export function getPrevNoteWindow(
+  current: NoteWindow,
+  totalNotes: number,
+): NoteWindow | null {
+  if (totalNotes <= 0) return null;
+  const norm = normalizeNoteWindow(current, totalNotes);
+  if (norm.startIndex <= 0) return null;
+  return {
+    startIndex: Math.max(0, norm.startIndex - norm.count),
+    count: norm.count,
+  };
+}
+
+export function buildNoteWindowOptions(
+  totalNotes: number,
+  count: number,
+): SuggestedNoteWindow[] {
+  if (totalNotes <= 0) return [];
+  const step = Math.max(1, Math.min(totalNotes, Math.round(count)));
+  const result: SuggestedNoteWindow[] = [];
+  for (let start = 0; start < totalNotes; start += step) {
+    const end = Math.min(totalNotes, start + step);
+    const w: NoteWindow = { startIndex: start, count: step };
+    result.push({
+      id: `n-${start}-${end - 1}`,
+      label: start + 1 === end ? `Nota ${start + 1}` : `Notas ${start + 1}–${end}`,
+      window: w,
+    });
+  }
+  return result;
+}
+
+/**
+ * Moves to the previous contiguous passage preserving the exact measure span of the current block.
+ * When `allNotes` is provided, skips empty rest-only interludes backwards.
+ */
+export function getPrevPassageRange(
+  current: MeasureRange,
+  totalMeasures: number,
+  allNotes?: ScoreNote[],
+): MeasureRange | null {
+  const safeTotal = Math.max(1, totalMeasures);
+  const start = Math.max(1, Math.min(safeTotal, Math.min(current.startMeasure, current.endMeasure)));
+  const end = Math.max(1, Math.min(safeTotal, Math.max(current.startMeasure, current.endMeasure)));
+
+  if (start <= 1) return null;
+
+  const span = Math.max(1, end - start + 1);
+  let prevEnd = start - 1;
+
+  if (allNotes && allNotes.length > 0) {
+    let lastNoteBefore: ScoreNote | null = null;
+    for (let i = allNotes.length - 1; i >= 0; i--) {
+      if (allNotes[i].measure <= prevEnd) {
+        lastNoteBefore = allNotes[i];
+        break;
+      }
+    }
+    if (!lastNoteBefore) return null;
+    if (lastNoteBefore.measure < Math.max(1, prevEnd - span + 1)) {
+      prevEnd = lastNoteBefore.measure;
+    }
+  }
+
+  const prevStart = Math.max(1, prevEnd - span + 1);
+  return { startMeasure: prevStart, endMeasure: prevEnd, extraEndNotes: 0 };
+}
+
 export function extractSectionNotes(
   allNotes: ScoreNote[],
   range: MeasureRange,
@@ -240,21 +363,14 @@ export function extractSectionNotes(
   return allNotes.slice(firstIdx, sliceEnd);
 }
 
-export function createSectionPracticeState(
-  allNotes: ScoreNote[],
+export function createSectionPracticeStateFromNotes(
+  sectionNotes: ScoreNote[],
+  sectionKey: string,
   range: MeasureRange,
 ): SectionPracticeState {
-  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
-  const normalized: MeasureRange = {
-    startMeasure: Math.min(range.startMeasure, range.endMeasure),
-    endMeasure: Math.max(range.startMeasure, range.endMeasure),
-    ...(extra > 0 ? { extraEndNotes: extra } : {}),
-  };
-  const sectionNotes = extractSectionNotes(allNotes, normalized);
-
   return {
-    range: normalized,
-    sectionKey: formatSectionKey(normalized),
+    range,
+    sectionKey,
     sectionNotes,
     position: 0,
     passed: sectionNotes.length === 0,
@@ -275,6 +391,24 @@ export function createSectionPracticeState(
     lastError: null,
     holdProgress: 0,
   };
+}
+
+export function createSectionPracticeState(
+  allNotes: ScoreNote[],
+  range: MeasureRange,
+): SectionPracticeState {
+  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
+  const normalized: MeasureRange = {
+    startMeasure: Math.min(range.startMeasure, range.endMeasure),
+    endMeasure: Math.max(range.startMeasure, range.endMeasure),
+    ...(extra > 0 ? { extraEndNotes: extra } : {}),
+  };
+  const sectionNotes = extractSectionNotes(allNotes, normalized);
+  return createSectionPracticeStateFromNotes(
+    sectionNotes,
+    formatSectionKey(normalized),
+    normalized,
+  );
 }
 
 export function stepSectionPractice(

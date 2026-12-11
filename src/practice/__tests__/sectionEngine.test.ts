@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { ScoreNote } from '../../music/types';
 import {
+  buildNoteWindowOptions,
   buildSuggestedSections,
   createSectionPracticeState,
+  createSectionPracticeStateFromNotes,
+  extractNoteWindow,
   extractSectionNotes,
   findFirstNonEmptyRange,
+  formatNoteWindowLabel,
   formatPassageLabel,
+  getNextNoteWindow,
   getNextPassageRange,
+  getPrevNoteWindow,
+  getPrevPassageRange,
   stepSectionPractice,
   type SectionConfig,
 } from '../sectionEngine';
@@ -299,5 +306,40 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
 
     const afterFirst = getNextPassageRange(first, 12, allNotes);
     expect(afterFirst).toEqual({ startMeasure: 11, endMeasure: 12, extraEndNotes: 0 });
+
+    const backToFirst = getPrevPassageRange(afterFirst!, 12, allNotes);
+    expect(backToFirst).toEqual({ startMeasure: 5, endMeasure: 6, extraEndNotes: 0 });
+  });
+
+  it('supports isolated 2-note and 3-note interval drill windows with prev/next stepping', () => {
+    const allNotes = [
+      makeNote(0, 60, 1),
+      makeNote(1, 67, 1), // 5th leap
+      makeNote(2, 65, 1),
+      makeNote(3, 64, 2),
+      makeNote(4, 62, 2),
+    ];
+
+    // 2-note interval drill (notes 1..2 -> C4 to G4)
+    const w2 = { startIndex: 0, count: 2 };
+    expect(extractNoteWindow(allNotes, w2).map((n) => n.index)).toEqual([0, 1]);
+    expect(formatNoteWindowLabel(w2, allNotes.length)).toBe('Notas 1–2');
+
+    const nextW2 = getNextNoteWindow(w2, allNotes.length);
+    expect(nextW2).toEqual({ startIndex: 2, count: 2 });
+    expect(extractNoteWindow(allNotes, nextW2!).map((n) => n.index)).toEqual([2, 3]);
+    expect(getPrevNoteWindow(nextW2!, allNotes.length)).toEqual({ startIndex: 0, count: 2 });
+
+    const opts3 = buildNoteWindowOptions(allNotes.length, 3);
+    expect(opts3.map((o) => o.label)).toEqual(['Notas 1–3', 'Notas 4–5']);
+
+    // Stage 2 sequence state directly on a 2-note interval
+    const intervalNotes = extractNoteWindow(allNotes, w2);
+    const sec = createSectionPracticeStateFromNotes(intervalNotes, 'notes-0-1', {
+      startMeasure: 1,
+      endMeasure: 1,
+    });
+    expect(sec.sectionNotes).toHaveLength(2);
+    expect(sec.passed).toBe(false);
   });
 });

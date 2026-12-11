@@ -68,19 +68,28 @@ import {
   type RhythmState,
 } from '../practice/rhythmEngine';
 import {
+  buildNoteWindowOptions,
   buildSuggestedSections,
   createSectionPracticeState,
+  createSectionPracticeStateFromNotes,
+  extractNoteWindow,
   extractSectionNotes,
   findFirstNonEmptyRange,
+  formatNoteWindowLabel,
   formatPassageLabel,
+  getNextNoteWindow,
   getNextPassageRange,
+  getPrevNoteWindow,
+  getPrevPassageRange,
+  normalizeNoteWindow,
   stepSectionPractice,
   type ChunkSizeOption,
+  type NoteWindow,
   type SectionConfig,
   type SectionPracticeState,
 } from '../practice/sectionEngine';
 
-export type PracticeMode = 'note-by-note' | 'section' | 'rhythm';
+export type PracticeMode = 'note-by-note' | 'section' | 'rhythm' | 'listen-repeat';
 
 interface PracticeSectionProps {
   song: Song;
@@ -106,6 +115,7 @@ interface PracticeSectionProps {
 }
 
 const SPEED_PRESETS = [60, 75, 85, 100];
+const NOTE_COUNT_PRESETS = [2, 3, 4, 6, 8];
 const MARGIN_PRESET_CARDS = [
   { value: 25, label: 'Rigoroso', pct: '±25%', desc: 'Afinação bem precisa' },
   { value: 50, label: 'Padrão', pct: '±50%', desc: 'Equilibrado para estudo' },
@@ -195,7 +205,19 @@ export function PracticeSection({
   editModeRef.current = editMode;
   const lastEditKindRef = useRef<string | null>(null);
 
-  // Unified Passage & Chunk-Size State (shared across ALL 3 modes: Stage 1, Stage 2, and Stage 3)
+  // Unified Passage State: supports both Measure-based blocks AND N-note interval drills (2, 3, 4... notes)
+  const [scopeUnit, setScopeUnit] = useState<'measures' | 'notes'>('measures');
+  const [noteWindow, setNoteWindow] = useState<NoteWindow>({ startIndex: 0, count: 3 });
+  const [autoLoop, setAutoLoop] = useState(false);
+  const autoLoopRef = useRef(autoLoop);
+  autoLoopRef.current = autoLoop;
+  const [loopBanner, setLoopBanner] = useState<{
+    title: string;
+    detail: string;
+    scorePct?: number;
+  } | null>(null);
+  const loopTimerRef = useRef<number | null>(null);
+
   const [chunkSize, setChunkSize] = useState<ChunkSizeOption>(() =>
     defaultChunkSizeForSong(song.totalMeasures),
   );
@@ -212,16 +234,38 @@ export function PracticeSection({
     ),
   );
 
+  // Listen & Repeat (Call-and-Response) uses note-window slicing natively
+  const isNoteScope = mode === 'listen-repeat' || scopeUnit === 'notes';
+
   const isWholeSongRange =
+    !isNoteScope &&
     sectionRange.startMeasure === 1 &&
     sectionRange.endMeasure === song.totalMeasures;
 
   const activePassageNotes = useMemo(
-    () => extractSectionNotes(track.notes, sectionRange),
-    [track.notes, sectionRange],
+    () =>
+      isNoteScope
+        ? extractNoteWindow(track.notes, noteWindow)
+        : extractSectionNotes(track.notes, sectionRange),
+    [isNoteScope, track.notes, noteWindow, sectionRange],
+  );
+  const activePassageNotesRef = useRef(activePassageNotes);
+  activePassageNotesRef.current = activePassageNotes;
+
+  const activeNoteIndexRange = useMemo(() => {
+    if (!isNoteScope || activePassageNotes.length === 0) return null;
+    return {
+      startIndex: activePassageNotes[0].index,
+      endIndex: activePassageNotes[activePassageNotes.length - 1].index,
+    };
+  }, [isNoteScope, activePassageNotes]);
+
+  const noteWindowOptions = useMemo(
+    () => buildNoteWindowOptions(track.notes.length, noteWindow.count),
+    [track.notes.length, noteWindow.count],
   );
 
-  // Stage 1 (Note-by-Note on active passage) state
+  // Stage 1 (Note-by-Note on active passage) & Listen-Repeat singing state
   const [nbnState, setNbnState] = useState<NoteByNoteState>(() =>
     createNoteByNoteState(activePassageNotes),
   );
@@ -233,8 +277,16 @@ export function PracticeSection({
   const [secState, setSecState] = useState<SectionPracticeState>(() =>
     createSectionPracticeState(track.notes, sectionRange),
   );
+  const [secReps, setSecReps] = useState(1);
   const secStateRef = useRef<SectionPracticeState>(secState);
   secStateRef.current = secState;
+
+  // Stage 4 (Listen & Repeat / Call-and-Response) state
+  const [lrPhase, setLrPhase] = useState<'idle' | 'listening' | 'singing' | 'completed'>('idle');
+  const lrPhaseRef = useRef(lrPhase);
+  lrPhaseRef.current = lrPhase;
+  const [lrPreviewNoteIdx, setLrPreviewNoteIdx] = useState(-1);
+  const [lrReps, setLrReps] = useState(1);
 
   // Stage 3 (Rhythm & Tempo) state — uses the exact same unified passage
   const [speedPercent, setSpeedPercent] = useState(100);
@@ -318,6 +370,13 @@ export function PracticeSection({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modeMenuOpen, settingsMenuOpen, songMetaModalOpen]);
 
+  const clearLoopTimer = useCallback(() => {
+    if (loopTimerRef.current !== null) {
+      window.clearTimeout(loopTimerRef.current);
+      loopTimerRef.current = null;
+    }
+  }, []);
+
   const stopRhythmLoop = useCallback(() => {
     if (rhythmRafRef.current !== null) {
       cancelAnimationFrame(rhythmRafRef.current);
@@ -343,13 +402,26 @@ export function PracticeSection({
     if (lastSongTrackRef.current === key) return;
     lastSongTrackRef.current = key;
 
+    clearLoopTimer();
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
     setEditMode(false);
     setEditNoteIndex(0);
     setUndoStack([]);
     setSongMetaModalOpen(false);
+    setLoopBanner(null);
+    setLrPhase('idle');
+    setLrPreviewNoteIdx(-1);
+    setLrReps(1);
+    setSecReps(1);
     lastEditKindRef.current = null;
+
+    setScopeUnit('measures');
+    const nextNoteWindow: NoteWindow = {
+      startIndex: 0,
+      count: Math.min(3, Math.max(1, track.notes.length)),
+    };
+    setNoteWindow(nextNoteWindow);
 
     const nextChunk = defaultChunkSizeForSong(song.totalMeasures);
     setChunkSize(nextChunk);
@@ -371,8 +443,8 @@ export function PracticeSection({
     secStateRef.current = freshSec;
     setSecState(freshSec);
 
-    resetRhythmIdle(track.notes);
-  }, [song.id, song.totalMeasures, rawTrack.id, track.notes, resetRhythmIdle]);
+    resetRhythmIdle(passageNotes);
+  }, [song.id, song.totalMeasures, rawTrack.id, track.notes, resetRhythmIdle, clearLoopTimer]);
 
   // Smoothly swap transposed note targets in place when adjusting key/semitones
   useEffect(() => {
@@ -394,13 +466,12 @@ export function PracticeSection({
     });
 
     setSecState((prev) => {
-      const nextSectionNotes = extractSectionNotes(track.notes, prev.range);
       const next: SectionPracticeState = {
         ...prev,
-        sectionNotes: nextSectionNotes,
+        sectionNotes: activePassageNotes,
         position: Math.min(
           prev.position,
-          Math.max(0, nextSectionNotes.length - 1),
+          Math.max(0, activePassageNotes.length - 1),
         ),
         holdAccumMs: 0,
         holdDropoutMs: 0,
@@ -410,7 +481,7 @@ export function PracticeSection({
       secStateRef.current = next;
       return next;
     });
-  }, [activePassageNotes, track.notes]);
+  }, [activePassageNotes]);
 
   // Reset rhythm state if scope or transposed notes change while idle/finished
   useEffect(() => {
@@ -424,11 +495,12 @@ export function PracticeSection({
 
   useEffect(() => {
     return () => {
+      clearLoopTimer();
       stopRhythmLoop();
       sharedSynth.stopAll();
       onRegisterFrameListener(null);
     };
-  }, [onRegisterFrameListener, stopRhythmLoop]);
+  }, [onRegisterFrameListener, stopRhythmLoop, clearLoopTimer]);
 
   const applyTranspose = useCallback(
     (nextOctave: number, nextSemitone: number) => {
@@ -438,8 +510,22 @@ export function PracticeSection({
     [onUpdateTranspose, song.id],
   );
 
+  const buildFreshSectionForNotes = useCallback(
+    (notesForSec: ScoreNote[], fallbackRange: MeasureRange, noteKey?: string) => {
+      if (noteKey) {
+        return createSectionPracticeStateFromNotes(
+          notesForSec,
+          noteKey,
+          fallbackRange,
+        );
+      }
+      return createSectionPracticeState(track.notes, fallbackRange);
+    },
+    [track.notes],
+  );
+
   const playNotesPreview = useCallback(
-    (sourceNotes: ScoreNote[], targetRange: MeasureRange) => {
+    (sourceNotes: ScoreNote[], targetRange: MeasureRange, noteKey?: string) => {
       if (sourceNotes.length === 0) return;
 
       const previewBpm = mode === 'rhythm' ? effectiveBpm : song.bpm;
@@ -467,7 +553,11 @@ export function PracticeSection({
           setIsPlayingPreview(false);
           muteEvalUntilRef.current = performance.now() + 260;
           if (mode === 'section') {
-            const freshSec = createSectionPracticeState(track.notes, targetRange);
+            const freshSec = buildFreshSectionForNotes(
+              sourceNotes,
+              targetRange,
+              noteKey,
+            );
             secStateRef.current = freshSec;
             setSecState(freshSec);
           } else if (mode === 'note-by-note') {
@@ -480,13 +570,75 @@ export function PracticeSection({
         },
       });
     },
-    [mode, effectiveBpm, song.bpm, octaveShift, a4Hz, track.notes, resetRhythmIdle],
+    [
+      mode,
+      effectiveBpm,
+      song.bpm,
+      octaveShift,
+      a4Hz,
+      buildFreshSectionForNotes,
+      resetRhythmIdle,
+    ],
   );
+
+  const startListenRepeatCycle = useCallback(
+    async (overrideNotes?: ScoreNote[], ensureMic = false) => {
+      const targetNotes = overrideNotes ?? activePassageNotesRef.current;
+      if (targetNotes.length === 0) return;
+
+      clearLoopTimer();
+      sharedSynth.stopAll();
+      setIsPlayingPreview(false);
+
+      if (ensureMic && micStatus !== 'listening') {
+        await onStartMic();
+      }
+
+      const secPerBeat = 60 / Math.max(30, song.bpm);
+      const seq = targetNotes.map((n) => ({
+        index: n.index,
+        midi: n.midi + octaveShift * 12,
+        startSec: n.startBeat * secPerBeat,
+        durationSec: n.durationBeats * secPerBeat,
+      }));
+
+      const fresh = createNoteByNoteState(targetNotes);
+      nbnStateRef.current = fresh;
+      setNbnState(fresh);
+
+      setLrPhase('listening');
+      lrPhaseRef.current = 'listening';
+      setLrPreviewNoteIdx(targetNotes[0].index);
+      setIsPlayingPreview(true);
+
+      sharedSynth.playSequence(seq, {
+        a4Hz,
+        onNoteStart: (globalIdx) => setLrPreviewNoteIdx(globalIdx),
+        onComplete: () => {
+          setIsPlayingPreview(false);
+          setLrPreviewNoteIdx(-1);
+          muteEvalUntilRef.current = performance.now() + 260;
+          const ready = createNoteByNoteState(targetNotes);
+          nbnStateRef.current = ready;
+          setNbnState(ready);
+          setLrPhase('singing');
+          lrPhaseRef.current = 'singing';
+        },
+      });
+    },
+    [clearLoopTimer, micStatus, onStartMic, song.bpm, octaveShift, a4Hz],
+  );
+
+  const startListenRepeatRef = useRef(startListenRepeatCycle);
+  startListenRepeatRef.current = startListenRepeatCycle;
 
   const applySectionRange = useCallback(
     (nextRange: MeasureRange, syncChunkSize = false, autoPlay = false) => {
+      clearLoopTimer();
       sharedSynth.stopAll();
       setIsPlayingPreview(false);
+      setLoopBanner(null);
+
       const startMeasure = Math.max(
         1,
         Math.min(
@@ -524,6 +676,7 @@ export function PracticeSection({
         passageNotes = extractSectionNotes(track.notes, clamped);
       }
 
+      setScopeUnit('measures');
       setSectionRange(clamped);
 
       if (syncChunkSize) {
@@ -543,6 +696,7 @@ export function PracticeSection({
       const freshSec = createSectionPracticeState(track.notes, clamped);
       secStateRef.current = freshSec;
       setSecState(freshSec);
+      setSecReps(1);
 
       resetRhythmIdle(passageNotes);
 
@@ -550,7 +704,69 @@ export function PracticeSection({
         playNotesPreview(passageNotes, clamped);
       }
     },
-    [song.totalMeasures, track.notes, resetRhythmIdle, playNotesPreview],
+    [song.totalMeasures, track.notes, resetRhythmIdle, playNotesPreview, clearLoopTimer],
+  );
+
+  const applyNoteWindow = useCallback(
+    (nextWindow: NoteWindow, autoPlay = false, forceNoteUnit = true) => {
+      clearLoopTimer();
+      sharedSynth.stopAll();
+      setIsPlayingPreview(false);
+      setLoopBanner(null);
+
+      const norm = normalizeNoteWindow(nextWindow, track.notes.length);
+      if (forceNoteUnit && mode !== 'listen-repeat') {
+        setScopeUnit('notes');
+      }
+      setNoteWindow(norm);
+
+      const passageNotes = extractNoteWindow(track.notes, norm);
+      const noteKey = `notes-${norm.startIndex}-${norm.startIndex + passageNotes.length - 1}`;
+      const fallbackRange: MeasureRange =
+        passageNotes.length > 0
+          ? {
+              startMeasure: passageNotes[0].measure,
+              endMeasure: passageNotes[passageNotes.length - 1].measure,
+            }
+          : sectionRange;
+
+      const freshNbn = createNoteByNoteState(passageNotes);
+      nbnStateRef.current = freshNbn;
+      setNbnState(freshNbn);
+      setNbnReps(1);
+
+      const freshSec = createSectionPracticeStateFromNotes(
+        passageNotes,
+        noteKey,
+        fallbackRange,
+      );
+      secStateRef.current = freshSec;
+      setSecState(freshSec);
+      setSecReps(1);
+
+      resetRhythmIdle(passageNotes);
+
+      if (mode === 'listen-repeat') {
+        setLrReps(1);
+        if (autoPlay && passageNotes.length > 0) {
+          void startListenRepeatRef.current(passageNotes, false);
+        } else {
+          setLrPhase('idle');
+          lrPhaseRef.current = 'idle';
+          setLrPreviewNoteIdx(-1);
+        }
+      } else if (autoPlay && passageNotes.length > 0) {
+        playNotesPreview(passageNotes, fallbackRange, noteKey);
+      }
+    },
+    [
+      clearLoopTimer,
+      track.notes,
+      mode,
+      sectionRange,
+      resetRhythmIdle,
+      playNotesPreview,
+    ],
   );
 
   const handleSelectChunkSize = useCallback(
@@ -608,8 +824,35 @@ export function PracticeSection({
         nbnStateRef.current = res.state;
         setNbnState(res.state);
 
+        if (res.event === 'note-hit') {
+          setLoopBanner(null);
+        }
+
         if (res.event === 'completed') {
+          sharedSynth.playSuccessChime(true);
           onUpdateProgress(song.id, { noteByNoteCompleted: true });
+
+          if (autoLoopRef.current) {
+            const total = Math.max(1, res.state.notes.length);
+            const pct = Math.round((res.state.firstTryHits / total) * 100);
+            const errs = res.state.totalErrors;
+            setLoopBanner({
+              title: '✓ Bloco concluído — voltando ao início!',
+              detail: `${pct}% de primeira · ${
+                errs === 0 ? 'sem erros' : `${errs} ${errs === 1 ? 'ajuste' : 'ajustes'}`
+              }`,
+              scorePct: pct,
+            });
+            muteEvalUntilRef.current = performance.now() + 1250;
+            clearLoopTimer();
+            loopTimerRef.current = window.setTimeout(() => {
+              loopTimerRef.current = null;
+              const fresh = createNoteByNoteState(activePassageNotesRef.current);
+              nbnStateRef.current = fresh;
+              setNbnState(fresh);
+              setNbnReps((r) => r + 1);
+            }, 1100);
+          }
         }
       });
       return () => onRegisterFrameListener(null);
@@ -639,10 +882,97 @@ export function PracticeSection({
         secStateRef.current = res.state;
         setSecState(res.state);
 
+        if (res.event === 'note-hit') {
+          setLoopBanner(null);
+        }
+
         if (res.event === 'section-passed') {
+          sharedSynth.playSuccessChime(true);
           onUpdateProgress(song.id, {
             masteredSections: [res.state.sectionKey],
           });
+
+          if (autoLoopRef.current) {
+            setLoopBanner({
+              title: '✓ Sequência limpa — repetindo!',
+              detail: `${res.state.sectionNotes.length}/${res.state.sectionNotes.length} notas seguidas sem erro`,
+              scorePct: 100,
+            });
+            muteEvalUntilRef.current = performance.now() + 1250;
+            clearLoopTimer();
+            const curKey = res.state.sectionKey;
+            const curRange = res.state.range;
+            loopTimerRef.current = window.setTimeout(() => {
+              loopTimerRef.current = null;
+              const fresh = createSectionPracticeStateFromNotes(
+                activePassageNotesRef.current,
+                curKey,
+                curRange,
+              );
+              secStateRef.current = fresh;
+              setSecState(fresh);
+              setSecReps((r) => r + 1);
+            }, 1100);
+          }
+        }
+      });
+      return () => onRegisterFrameListener(null);
+    }
+
+    if (mode === 'listen-repeat') {
+      onRegisterFrameListener((frame) => {
+        if (
+          editModeRef.current ||
+          isPreviewRef.current ||
+          lrPhaseRef.current !== 'singing' ||
+          frame.timestampMs < muteEvalUntilRef.current
+        ) {
+          return;
+        }
+
+        const res = stepNoteByNote(
+          nbnStateRef.current,
+          {
+            timestampMs: frame.timestampMs,
+            midiFloat: frame.midiFloat,
+            signalState: frame.signalState,
+            onsetDetected: frame.onsetDetected,
+          },
+          practiceConfigRef.current,
+        );
+
+        nbnStateRef.current = res.state;
+        setNbnState(res.state);
+
+        if (res.event === 'note-hit') {
+          setLoopBanner(null);
+        }
+
+        if (res.event === 'completed') {
+          sharedSynth.playSuccessChime(true);
+          const total = Math.max(1, res.state.notes.length);
+          const pct = Math.round((res.state.firstTryHits / total) * 100);
+          const errs = res.state.totalErrors;
+
+          if (autoLoopRef.current) {
+            setLoopBanner({
+              title: '✓ Muito bem — ouvindo de novo!',
+              detail: `${pct}% de primeira · ${
+                errs === 0 ? 'sem erros' : `${errs} ${errs === 1 ? 'ajuste' : 'ajustes'}`
+              }`,
+              scorePct: pct,
+            });
+            muteEvalUntilRef.current = performance.now() + 1250;
+            clearLoopTimer();
+            loopTimerRef.current = window.setTimeout(() => {
+              loopTimerRef.current = null;
+              setLrReps((r) => r + 1);
+              void startListenRepeatRef.current(activePassageNotesRef.current, false);
+            }, 1100);
+          } else {
+            setLrPhase('completed');
+            lrPhaseRef.current = 'completed';
+          }
         }
       });
       return () => onRegisterFrameListener(null);
@@ -685,6 +1015,7 @@ export function PracticeSection({
     song.id,
     stopRhythmLoop,
     finalizeRhythmProgress,
+    clearLoopTimer,
   ]);
 
   const handleStartRhythm = async () => {
@@ -774,18 +1105,60 @@ export function PracticeSection({
   );
 
   const handleSwitchMode = (nextMode: PracticeMode) => {
+    clearLoopTimer();
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
+    setLoopBanner(null);
     stopRhythmLoop();
     if (nextMode !== 'rhythm' && rhythmStateRef.current.phase !== 'idle') {
       resetRhythmIdle(rhythmNotes);
     }
+
+    if (nextMode === 'listen-repeat') {
+      const anchorStart =
+        activePassageNotes.length > 0 ? activePassageNotes[0].index : 0;
+      const nextWin = normalizeNoteWindow(
+        { startIndex: anchorStart, count: noteWindow.count },
+        track.notes.length,
+      );
+      setNoteWindow(nextWin);
+      const lrNotes = extractNoteWindow(track.notes, nextWin);
+      const freshNbn = createNoteByNoteState(lrNotes);
+      nbnStateRef.current = freshNbn;
+      setNbnState(freshNbn);
+      setLrPhase('idle');
+      lrPhaseRef.current = 'idle';
+      setLrPreviewNoteIdx(-1);
+      setLrReps(1);
+    } else if (mode === 'listen-repeat') {
+      const targetNotes =
+        scopeUnit === 'notes'
+          ? extractNoteWindow(track.notes, noteWindow)
+          : extractSectionNotes(track.notes, sectionRange);
+      const freshNbn = createNoteByNoteState(targetNotes);
+      nbnStateRef.current = freshNbn;
+      setNbnState(freshNbn);
+      const freshSec =
+        scopeUnit === 'notes'
+          ? createSectionPracticeStateFromNotes(
+              targetNotes,
+              `notes-${noteWindow.startIndex}-${noteWindow.startIndex + targetNotes.length - 1}`,
+              sectionRange,
+            )
+          : createSectionPracticeState(track.notes, sectionRange);
+      secStateRef.current = freshSec;
+      setSecState(freshSec);
+      resetRhythmIdle(targetNotes);
+    }
+
     setMode(nextMode);
   };
 
   const handleRepeatNbn = (incrementRep = false) => {
+    clearLoopTimer();
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
+    setLoopBanner(null);
     const fresh = createNoteByNoteState(activePassageNotes);
     nbnStateRef.current = fresh;
     setNbnState(fresh);
@@ -794,27 +1167,59 @@ export function PracticeSection({
     }
   };
 
-  const handleRestartSection = () => {
+  const handleRestartSection = (incrementRep = false) => {
+    clearLoopTimer();
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
-    const fresh = createSectionPracticeState(track.notes, sectionRange);
+    setLoopBanner(null);
+    const noteKey = isNoteScope
+      ? `notes-${noteWindow.startIndex}-${noteWindow.startIndex + activePassageNotes.length - 1}`
+      : undefined;
+    const fresh = buildFreshSectionForNotes(
+      activePassageNotes,
+      sectionRange,
+      noteKey,
+    );
     secStateRef.current = fresh;
     setSecState(fresh);
+    if (incrementRep) {
+      setSecReps((r) => r + 1);
+    }
   };
 
   const resetCursorToPassageStart = useCallback(() => {
     if (mode === 'section') {
-      const freshSec = createSectionPracticeState(track.notes, sectionRange);
+      const noteKey = isNoteScope
+        ? `notes-${noteWindow.startIndex}-${noteWindow.startIndex + activePassageNotes.length - 1}`
+        : undefined;
+      const freshSec = buildFreshSectionForNotes(
+        activePassageNotes,
+        sectionRange,
+        noteKey,
+      );
       secStateRef.current = freshSec;
       setSecState(freshSec);
     } else if (mode === 'note-by-note') {
       const resetNbn = jumpNoteByNote(nbnStateRef.current, 0);
       nbnStateRef.current = resetNbn;
       setNbnState(resetNbn);
+    } else if (mode === 'listen-repeat') {
+      setLrPhase('idle');
+      lrPhaseRef.current = 'idle';
+      setLrPreviewNoteIdx(-1);
     } else {
       resetRhythmIdle(rhythmNotes);
     }
-  }, [mode, track.notes, sectionRange, resetRhythmIdle, rhythmNotes]);
+  }, [
+    mode,
+    isNoteScope,
+    noteWindow.startIndex,
+    activePassageNotes,
+    buildFreshSectionForNotes,
+    sectionRange,
+    resetRhythmIdle,
+    rhythmNotes,
+  ]);
 
   const handleTogglePreview = () => {
     if (isPlayingPreview) {
@@ -827,11 +1232,15 @@ export function PracticeSection({
 
     const sourceNotes =
       mode === 'rhythm' ? rhythmNotes : activePassageNotes;
-    playNotesPreview(sourceNotes, sectionRange);
+    const noteKey = isNoteScope
+      ? `notes-${noteWindow.startIndex}-${noteWindow.startIndex + activePassageNotes.length - 1}`
+      : undefined;
+    playNotesPreview(sourceNotes, sectionRange, noteKey);
   };
 
   const isSectionMode = mode === 'section';
   const isRhythmMode = mode === 'rhythm';
+  const isListenRepeatMode = mode === 'listen-repeat';
   const isRhythmActive =
     rhythmState.phase === 'count-in' || rhythmState.phase === 'running';
 
@@ -839,18 +1248,27 @@ export function PracticeSection({
     ? secState.sectionNotes[secState.position]
     : isRhythmMode
       ? track.notes[rhythmState.activeNoteIndex]
-      : nbnState.notes[nbnState.currentIndex];
+      : isListenRepeatMode && lrPhase === 'listening' && lrPreviewNoteIdx >= 0
+        ? track.notes[lrPreviewNoteIdx]
+        : nbnState.notes[nbnState.currentIndex];
 
-  const sheetActiveNoteIndex = activeScoreNote ? activeScoreNote.index : -1;
+  const sheetActiveNoteIndex =
+    isListenRepeatMode && lrPhase === 'listening' && lrPreviewNoteIdx >= 0
+      ? lrPreviewNoteIdx
+      : activeScoreNote
+        ? activeScoreNote.index
+        : -1;
   const sheetNoteStatuses = isSectionMode
     ? secState.noteStatuses
     : isRhythmMode
       ? rhythmState.noteStatuses
-      : nbnState.noteStatuses;
+      : isListenRepeatMode && lrPhase === 'listening'
+        ? {}
+        : nbnState.noteStatuses;
   const sheetNoteBadges = isRhythmMode ? rhythmState.noteBadges : undefined;
   const sheetHoldProgress = isSectionMode
     ? secState.holdProgress
-    : isRhythmMode
+    : isRhythmMode || (isListenRepeatMode && lrPhase !== 'singing')
       ? 0
       : nbnState.holdProgress;
 
@@ -867,13 +1285,17 @@ export function PracticeSection({
     ? secState.lastMatch
     : isRhythmMode
       ? rhythmLiveMatch
-      : nbnState.lastMatch;
+      : isListenRepeatMode && lrPhase !== 'singing'
+        ? null
+        : nbnState.lastMatch;
 
   const activeDirection = isSectionMode
     ? activeMatch?.direction ?? 'idle'
     : isRhythmMode
       ? rhythmLiveMatch?.direction ?? 'idle'
-      : getLiveDirection(nbnState);
+      : isListenRepeatMode && lrPhase !== 'singing'
+        ? 'idle'
+        : getLiveDirection(nbnState);
 
   const currentNoteLabel = activeScoreNote
     ? formatNoteSpelling(
@@ -903,7 +1325,9 @@ export function PracticeSection({
     [song.progress?.masteredSections],
   );
 
-  const passageLabel = formatPassageLabel(sectionRange, song.totalMeasures);
+  const passageLabel = isNoteScope
+    ? formatNoteWindowLabel(noteWindow, track.notes.length)
+    : formatPassageLabel(sectionRange, song.totalMeasures);
   const extraEndNotes = Math.max(0, Math.round(sectionRange.extraEndNotes ?? 0));
   const maxExtraEndNotes = useMemo(
     () => track.notes.filter((n) => n.measure > sectionRange.endMeasure).length,
@@ -949,7 +1373,7 @@ export function PracticeSection({
 
     if (secState.sectionNotes.length === 0) {
       guidanceText =
-        'Este intervalo de compassos não possui notas — escolha outro trecho.';
+        'Este intervalo não possui notas — escolha outro trecho.';
     } else if (secState.passed) {
       guidanceText = `✓ ${passageLabel} dominado sem erros (${secState.sectionNotes.length}/${secState.sectionNotes.length} notas em sequência)!`;
     } else if (secState.liveState === 'resetting' && secState.lastError) {
@@ -974,6 +1398,33 @@ export function PracticeSection({
       );
     } else {
       guidanceText = `Sequência ${secState.currentStreak}/${secState.sectionNotes.length} · aguardando ${currentNoteLabel}...`;
+    }
+  } else if (mode === 'listen-repeat') {
+    if (lrPhase === 'listening') {
+      coachTone = 'waiting';
+      guidanceText = `♪ Ouça com atenção (${activePassageNotes.length} ${activePassageNotes.length === 1 ? 'nota' : 'notas'})...`;
+    } else if (lrPhase === 'idle') {
+      coachTone = 'waiting';
+      guidanceText = `Toque em "Iniciar Ouça e Cante" para ouvir ${activePassageNotes.length} ${activePassageNotes.length === 1 ? 'nota' : 'notas'} e repetir`;
+    } else if (lrPhase === 'completed') {
+      coachTone = 'completed';
+      guidanceText = `✓ ${passageLabel} repetido com sucesso!`;
+    } else {
+      coachTone = nbnState.liveState;
+      if (!isListening) {
+        guidanceText = `Ative o microfone para repetir ${currentNoteLabel}`;
+      } else if (nbnState.lastMatch) {
+        guidanceText = formatPitchGuidance(
+          nbnState.lastMatch,
+          currentNoteLabel,
+          notation,
+        );
+        if (nbnState.liveState === 'wrong') {
+          guidanceText += ' · ajuste para avançar';
+        }
+      } else {
+        guidanceText = `Sua vez! Cante ${currentNoteLabel} (${Math.min(nbnState.currentIndex + 1, nbnState.notes.length)}/${nbnState.notes.length})`;
+      }
     }
   }
 
@@ -1000,13 +1451,101 @@ export function PracticeSection({
     1,
     sectionRange.endMeasure - sectionRange.startMeasure + 1,
   );
-  const nextPassageRange = useMemo(
+  const prevMeasureRange = useMemo(
+    () => getPrevPassageRange(sectionRange, song.totalMeasures, track.notes),
+    [sectionRange, song.totalMeasures, track.notes],
+  );
+  const nextMeasureRange = useMemo(
     () => getNextPassageRange(sectionRange, song.totalMeasures, track.notes),
     [sectionRange, song.totalMeasures, track.notes],
   );
-  const nextPassageLabel = nextPassageRange
-    ? formatPassageLabel(nextPassageRange, song.totalMeasures)
-    : null;
+  const prevNoteWin = useMemo(
+    () => getPrevNoteWindow(noteWindow, track.notes.length),
+    [noteWindow, track.notes.length],
+  );
+  const nextNoteWin = useMemo(
+    () => getNextNoteWindow(noteWindow, track.notes.length),
+    [noteWindow, track.notes.length],
+  );
+
+  const canGoPrevPassage = isNoteScope
+    ? prevNoteWin !== null
+    : prevMeasureRange !== null;
+  const canGoNextPassage = isNoteScope
+    ? nextNoteWin !== null
+    : nextMeasureRange !== null;
+  const nextPassageLabel = isNoteScope
+    ? nextNoteWin
+      ? formatNoteWindowLabel(nextNoteWin, track.notes.length)
+      : null
+    : nextMeasureRange
+      ? formatPassageLabel(nextMeasureRange, song.totalMeasures)
+      : null;
+
+  const handleGoPrevPassage = (autoPlay = false) => {
+    if (isNoteScope) {
+      if (prevNoteWin) applyNoteWindow(prevNoteWin, autoPlay);
+    } else if (prevMeasureRange) {
+      applySectionRange(prevMeasureRange, false, autoPlay);
+    }
+  };
+
+  const handleGoNextPassage = (autoPlay = true) => {
+    if (isNoteScope) {
+      if (nextNoteWin) applyNoteWindow(nextNoteWin, autoPlay);
+    } else if (nextMeasureRange) {
+      applySectionRange(nextMeasureRange, false, autoPlay);
+    }
+  };
+
+  const handleToggleAutoLoop = () => {
+    setAutoLoop((prev) => {
+      const next = !prev;
+      autoLoopRef.current = next;
+      if (!next) {
+        clearLoopTimer();
+        setLoopBanner(null);
+      }
+      return next;
+    });
+  };
+
+  const handleStopListenRepeat = () => {
+    clearLoopTimer();
+    sharedSynth.stopAll();
+    setIsPlayingPreview(false);
+    muteEvalUntilRef.current = performance.now() + 260;
+    setLrPhase('idle');
+    lrPhaseRef.current = 'idle';
+    setLrPreviewNoteIdx(-1);
+  };
+
+  const handleSelectScopeUnit = (unit: 'measures' | 'notes') => {
+    if (unit === scopeUnit) return;
+    if (unit === 'notes') {
+      const anchorIdx =
+        activeScoreNote?.index ??
+        (activePassageNotes.length > 0 ? activePassageNotes[0].index : 0);
+      applyNoteWindow(
+        { startIndex: anchorIdx, count: noteWindow.count },
+        false,
+        true,
+      );
+    } else {
+      const anchorMeasure =
+        activeScoreNote?.measure ??
+        (activePassageNotes.length > 0
+          ? activePassageNotes[0].measure
+          : sectionRange.startMeasure);
+      const nextRange = findFirstNonEmptyRange(
+        track.notes,
+        song.totalMeasures,
+        chunkSize === 'all' ? 'all' : currentSpan,
+        anchorMeasure,
+      );
+      applySectionRange(nextRange, false, false);
+    }
+  };
 
   const availableChunkSizes = useMemo<
     Array<{ value: ChunkSizeOption; label: string }>
@@ -1029,6 +1568,7 @@ export function PracticeSection({
   }, [liveMidiFloat, notation]);
 
   const liveDistanceText = useMemo(() => {
+    if (isListenRepeatMode && lrPhase === 'listening') return '♪ Ouvindo...';
     if (!activeMatch) return isListening ? 'Cante ou toque...' : 'Microfone pausado';
     if (activeMatch.isMatch) return '✓ Afinado!';
     const absSemitones = Math.abs(activeMatch.semitonesOff);
@@ -1040,13 +1580,25 @@ export function PracticeSection({
     }
     const absPct = Math.abs(Math.round(activeMatch.deviationPercent));
     return `${arrow} · ${absPct}%`;
-  }, [activeMatch, isListening]);
+  }, [activeMatch, isListening, isListenRepeatMode, lrPhase]);
 
   const isStage1Completed =
-    mode === 'note-by-note' && nbnState.completed && nbnState.notes.length > 0;
+    !autoLoop &&
+    mode === 'note-by-note' &&
+    nbnState.completed &&
+    nbnState.notes.length > 0;
   const isStage2Passed =
-    mode === 'section' && secState.passed && secState.sectionNotes.length > 0;
-  const isBlockFinished = isStage1Completed || isStage2Passed;
+    !autoLoop &&
+    mode === 'section' &&
+    secState.passed &&
+    secState.sectionNotes.length > 0;
+  const isListenRepeatCompleted =
+    !autoLoop &&
+    mode === 'listen-repeat' &&
+    lrPhase === 'completed' &&
+    nbnState.notes.length > 0;
+  const isBlockFinished =
+    isStage1Completed || isStage2Passed || isListenRepeatCompleted;
 
   const safeEditIndex =
     track.notes.length === 0
@@ -1077,6 +1629,7 @@ export function PracticeSection({
 
   const handleEnterEditMode = () => {
     if (isRhythmActive) return;
+    clearLoopTimer();
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
     setModeMenuOpen(false);
@@ -1097,7 +1650,11 @@ export function PracticeSection({
     setSongMetaModalOpen(false);
     setEditMode(false);
     lastEditKindRef.current = null;
-    applySectionRange(sectionRange);
+    if (isNoteScope) {
+      applyNoteWindow(noteWindow, false, mode !== 'listen-repeat');
+    } else {
+      applySectionRange(sectionRange);
+    }
   };
 
   const handleUndoEdit = () => {
@@ -1220,13 +1777,41 @@ export function PracticeSection({
 
   const handleNoteClick = (note: ScoreNote) => {
     if (isRhythmActive) return;
-    playReferenceNote(note.midi + octaveShift * 12);
     if (editMode) {
       sharedSynth.stopAll();
       setIsPlayingPreview(false);
+      playReferenceNote(note.midi + octaveShift * 12);
       setEditNoteIndex(note.index);
       return;
     }
+
+    if (mode === 'listen-repeat' && lrPhase === 'listening') {
+      handleStopListenRepeat();
+    }
+
+    playReferenceNote(note.midi + octaveShift * 12);
+
+    if (isNoteScope) {
+      const isInsideWindow =
+        activeNoteIndexRange !== null &&
+        note.index >= activeNoteIndexRange.startIndex &&
+        note.index <= activeNoteIndexRange.endIndex;
+      if (!isInsideWindow) {
+        applyNoteWindow(
+          { startIndex: note.index, count: noteWindow.count },
+          false,
+          mode !== 'listen-repeat',
+        );
+        return;
+      }
+      if (mode === 'note-by-note' || (mode === 'listen-repeat' && lrPhase === 'singing')) {
+        const jumped = jumpNoteByGlobalIndex(nbnStateRef.current, note.index);
+        nbnStateRef.current = jumped;
+        setNbnState(jumped);
+      }
+      return;
+    }
+
     if (mode === 'note-by-note') {
       const jumped = jumpNoteByGlobalIndex(nbnStateRef.current, note.index);
       nbnStateRef.current = jumped;
@@ -1236,6 +1821,18 @@ export function PracticeSection({
 
   const handleMeasureClick = (measureNum: number) => {
     if (isRhythmActive || editMode) return;
+    if (isNoteScope) {
+      const targetIdx = track.notes.findIndex((n) => n.measure >= measureNum);
+      if (targetIdx >= 0) {
+        applyNoteWindow(
+          { startIndex: targetIdx, count: noteWindow.count },
+          false,
+          mode !== 'listen-repeat',
+        );
+      }
+      return;
+    }
+
     if (measureNum < sectionRange.startMeasure) {
       applySectionRange(
         {
@@ -1268,6 +1865,14 @@ export function PracticeSection({
   };
 
   const handleGoToFirstBlock = () => {
+    if (isNoteScope) {
+      applyNoteWindow(
+        { startIndex: 0, count: noteWindow.count },
+        true,
+        mode !== 'listen-repeat',
+      );
+      return;
+    }
     const firstRange = findFirstNonEmptyRange(
       track.notes,
       song.totalMeasures,
@@ -1304,6 +1909,13 @@ export function PracticeSection({
       label: 'Tempo & Ritmo',
       shortLabel: '3. Tempo & Ritmo',
       description: 'Validação com metrônomo, entrada e duração.',
+    },
+    {
+      id: 'listen-repeat',
+      step: '4',
+      label: 'Ouça e Cante',
+      shortLabel: '4. Ouça e Cante',
+      description: 'O app toca a quantidade escolhida de notas e você repete em seguida.',
     },
   ];
 
@@ -1647,268 +2259,546 @@ export function PracticeSection({
             {/* TAB 1: TRECHO */}
             {settingsTab === 'passage' && (
               <div className="settings-tab-body">
-                <div className="modal-section">
-                  <div className="modal-section-head">
-                    <span>Tamanho padrão do bloco</span>
-                    <span className="modal-key-tag">
-                      {chunkSize === 'all'
-                        ? `${song.totalMeasures} comp.`
-                        : `${currentSpan} ${currentSpan === 1 ? 'compasso' : 'compassos'}`}
-                    </span>
+                {mode !== 'listen-repeat' && (
+                  <div
+                    className="scope-unit-tabs"
+                    role="tablist"
+                    aria-label="Tipo de recorte do trecho"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!isNoteScope}
+                      className={`scope-unit-btn ${!isNoteScope ? 'active' : ''}`}
+                      onClick={() => handleSelectScopeUnit('measures')}
+                    >
+                      Por Compassos
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isNoteScope}
+                      className={`scope-unit-btn ${isNoteScope ? 'active' : ''}`}
+                      onClick={() => handleSelectScopeUnit('notes')}
+                    >
+                      Por Notas (2, 3, N…)
+                    </button>
                   </div>
+                )}
 
-                  <div className="chunk-preset-grid">
-                    {availableChunkSizes.map((opt) => (
-                      <button
-                        key={String(opt.value)}
-                        type="button"
-                        className={`octave-opt-btn ${chunkSize === opt.value ? 'active' : ''}`}
-                        onClick={() => handleSelectChunkSize(opt.value)}
-                      >
-                        <strong>{opt.label}</strong>
-                      </button>
-                    ))}
-                  </div>
-
-                  {song.totalMeasures > 2 && (
-                    <div className="custom-span-stepper">
-                      <span className="stepper-label">Tamanho personalizado:</span>
-                      <div className="stepper-controls">
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={currentSpan <= 1}
-                          onClick={() =>
-                            handleSelectChunkSize(Math.max(1, currentSpan - 1))
-                          }
-                          aria-label="Diminuir tamanho do bloco"
-                        >
-                          −
-                        </button>
-                        <span className="stepper-value">{currentSpan} comp.</span>
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={currentSpan >= song.totalMeasures}
-                          onClick={() =>
-                            handleSelectChunkSize(
-                              Math.min(song.totalMeasures, currentSpan + 1),
-                            )
-                          }
-                          aria-label="Aumentar tamanho do bloco"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {chunkSize !== 'all' && suggestedSections.length > 1 && (() => {
-                  const baseKey = `${sectionRange.startMeasure}-${sectionRange.endMeasure}`;
-                  const activeBlockIdx = suggestedSections.findIndex(
-                    (s) => s.id === baseKey,
-                  );
-                  return (
+                {isNoteScope ? (
+                  <>
                     <div className="modal-section">
                       <div className="modal-section-head">
-                        <span>Escolher bloco</span>
+                        <span>
+                          {mode === 'listen-repeat'
+                            ? 'Quantas notas ouvir e repetir'
+                            : 'Quantidade de notas do trecho'}
+                        </span>
                         <span className="modal-key-tag">
-                          {activeBlockIdx >= 0
-                            ? `${activeBlockIdx + 1} / ${suggestedSections.length}`
-                            : `${suggestedSections.length} blocos`}
+                          {activePassageNotes.length}{' '}
+                          {activePassageNotes.length === 1 ? 'nota' : 'notas'}
                         </span>
                       </div>
-                      <div className="block-select-bar">
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={activeBlockIdx <= 0}
-                          onClick={() => {
-                            if (activeBlockIdx > 0) {
-                              applySectionRange(
-                                suggestedSections[activeBlockIdx - 1].range,
+                      <small className="modal-hint-text">
+                        {mode === 'listen-repeat'
+                          ? 'O app toca exatamente esta quantidade de notas e passa a vez para você cantar.'
+                          : 'Perfeito para isolar a distância entre 2 ou 3 notas (intervalos) ou pequenas frases.'}
+                      </small>
+
+                      <div className="chunk-preset-grid">
+                        {NOTE_COUNT_PRESETS.filter(
+                          (n) => n <= Math.max(2, track.notes.length),
+                        ).map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            className={`octave-opt-btn ${noteWindow.count === count ? 'active' : ''}`}
+                            onClick={() =>
+                              applyNoteWindow(
+                                { startIndex: noteWindow.startIndex, count },
                                 false,
-                                true,
-                              );
+                                mode !== 'listen-repeat',
+                              )
                             }
-                          }}
-                          aria-label="Bloco anterior"
-                        >
-                          ‹
-                        </button>
-                        <select
-                          aria-label="Escolher bloco da música"
-                          className="block-select-input"
-                          value={activeBlockIdx >= 0 ? baseKey : ''}
-                          onChange={(e) => {
-                            const found = suggestedSections.find(
-                              (s) => s.id === e.target.value,
-                            );
-                            if (found) {
-                              setSettingsMenuOpen(false);
-                              applySectionRange(found.range, false, true);
-                            }
-                          }}
-                        >
-                          {activeBlockIdx < 0 && (
-                            <option value="" disabled>
-                              Personalizado ({passageLabel})
-                            </option>
-                          )}
-                          {suggestedSections.map((sec, idx) => {
-                            const isMastered = masteredSet.has(sec.id);
-                            return (
-                              <option key={sec.id} value={sec.id}>
-                                {isMastered ? '✓ ' : ''}
-                                Bloco {idx + 1} · {sec.label}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={
-                            activeBlockIdx < 0 ||
-                            activeBlockIdx >= suggestedSections.length - 1
-                          }
-                          onClick={() => {
-                            if (
-                              activeBlockIdx >= 0 &&
-                              activeBlockIdx < suggestedSections.length - 1
-                            ) {
-                              applySectionRange(
-                                suggestedSections[activeBlockIdx + 1].range,
-                                false,
-                                true,
-                              );
-                            }
-                          }}
-                          aria-label="Próximo bloco"
-                        >
-                          ›
-                        </button>
+                          >
+                            <strong>{count} notas</strong>
+                          </button>
+                        ))}
                       </div>
+
+                      {track.notes.length > 2 && (
+                        <div className="custom-span-stepper">
+                          <span className="stepper-label">
+                            Quantidade personalizada:
+                          </span>
+                          <div className="stepper-controls">
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={noteWindow.count <= 2}
+                              onClick={() =>
+                                applyNoteWindow(
+                                  {
+                                    startIndex: noteWindow.startIndex,
+                                    count: Math.max(2, noteWindow.count - 1),
+                                  },
+                                  false,
+                                  mode !== 'listen-repeat',
+                                )
+                              }
+                              aria-label="Diminuir quantidade de notas"
+                            >
+                              −
+                            </button>
+                            <span className="stepper-value">
+                              {noteWindow.count} notas
+                            </span>
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={
+                                noteWindow.count >=
+                                Math.min(32, track.notes.length)
+                              }
+                              onClick={() =>
+                                applyNoteWindow(
+                                  {
+                                    startIndex: noteWindow.startIndex,
+                                    count: Math.min(
+                                      Math.min(32, track.notes.length),
+                                      noteWindow.count + 1,
+                                    ),
+                                  },
+                                  false,
+                                  mode !== 'listen-repeat',
+                                )
+                              }
+                              aria-label="Aumentar quantidade de notas"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  );
-                })()}
 
-                <div className="modal-section">
-                  <div className="modal-section-head">
-                    <span>Intervalo manual de compassos</span>
-                  </div>
-                  <div className="modal-range-row">
-                    <label className="modal-range-field">
-                      <span>De</span>
-                      <select
-                        aria-label="Compasso inicial"
-                        value={sectionRange.startMeasure}
-                        onChange={(e) =>
-                          applySectionRange(
-                            {
-                              startMeasure: Number(e.target.value),
-                              endMeasure: Math.max(
-                                Number(e.target.value),
-                                sectionRange.endMeasure,
-                              ),
-                            },
-                            true,
-                          )
-                        }
-                      >
-                        {Array.from(
-                          { length: song.totalMeasures },
-                          (_, i) => i + 1,
-                        ).map((m) => (
-                          <option key={m} value={m}>
-                            Compasso {m}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {noteWindowOptions.length > 1 && (() => {
+                      const activeWinId = `notes-${noteWindow.startIndex}-${noteWindow.count}`;
+                      const activeWinIdx = noteWindowOptions.findIndex(
+                        (o) => o.id === activeWinId,
+                      );
+                      return (
+                        <div className="modal-section">
+                          <div className="modal-section-head">
+                            <span>Escolher grupo de notas</span>
+                            <span className="modal-key-tag">
+                              {activeWinIdx >= 0
+                                ? `${activeWinIdx + 1} / ${noteWindowOptions.length}`
+                                : `${noteWindowOptions.length} grupos`}
+                            </span>
+                          </div>
+                          <div className="block-select-bar">
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={!canGoPrevPassage}
+                              onClick={() => handleGoPrevPassage(true)}
+                              aria-label="Grupo anterior de notas"
+                            >
+                              ‹
+                            </button>
+                            <select
+                              aria-label="Escolher grupo de notas"
+                              className="block-select-input"
+                              value={activeWinIdx >= 0 ? activeWinId : ''}
+                              onChange={(e) => {
+                                const found = noteWindowOptions.find(
+                                  (o) => o.id === e.target.value,
+                                );
+                                if (found) {
+                                  setSettingsMenuOpen(false);
+                                  applyNoteWindow(
+                                    found.window,
+                                    true,
+                                    mode !== 'listen-repeat',
+                                  );
+                                }
+                              }}
+                            >
+                              {activeWinIdx < 0 && (
+                                <option value="" disabled>
+                                  Personalizado ({passageLabel})
+                                </option>
+                              )}
+                              {noteWindowOptions.map((opt, idx) => (
+                                <option key={opt.id} value={opt.id}>
+                                  Grupo {idx + 1} · {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={!canGoNextPassage}
+                              onClick={() => handleGoNextPassage(true)}
+                              aria-label="Próximo grupo de notas"
+                            >
+                              ›
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
-                    <label className="modal-range-field">
-                      <span>Até</span>
-                      <select
-                        aria-label="Compasso final"
-                        value={sectionRange.endMeasure}
-                        onChange={(e) =>
-                          applySectionRange(
-                            {
-                              startMeasure: Math.min(
-                                sectionRange.startMeasure,
-                                Number(e.target.value),
-                              ),
-                              endMeasure: Number(e.target.value),
-                            },
-                            true,
-                          )
-                        }
-                      >
-                        {Array.from(
-                          { length: song.totalMeasures },
-                          (_, i) => i + 1,
-                        ).map((m) => (
-                          <option key={m} value={m}>
-                            Compasso {m}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  {!isWholeSongRange && maxExtraEndNotes > 0 && (
-                    <div className="custom-span-stepper">
-                      <div className="stepper-label-stack">
-                        <span className="stepper-label">
-                          Estender além do compasso {sectionRange.endMeasure}
-                        </span>
+                    {track.notes.length > 1 && (
+                      <div className="modal-section">
+                        <div className="modal-section-head">
+                          <span>Começar em uma nota específica</span>
+                          <span className="modal-key-tag">{passageLabel}</span>
+                        </div>
+                        <div className="block-select-bar">
+                          <button
+                            type="button"
+                            className="tone-step-btn"
+                            disabled={noteWindow.startIndex <= 0}
+                            onClick={() =>
+                              applyNoteWindow(
+                                {
+                                  startIndex: Math.max(0, noteWindow.startIndex - 1),
+                                  count: noteWindow.count,
+                                },
+                                false,
+                                mode !== 'listen-repeat',
+                              )
+                            }
+                            aria-label="Voltar 1 nota inicial"
+                          >
+                            ‹
+                          </button>
+                          <select
+                            aria-label="Escolher nota inicial do trecho"
+                            className="block-select-input"
+                            value={noteWindow.startIndex}
+                            onChange={(e) =>
+                              applyNoteWindow(
+                                {
+                                  startIndex: Number(e.target.value),
+                                  count: noteWindow.count,
+                                },
+                                false,
+                                mode !== 'listen-repeat',
+                              )
+                            }
+                          >
+                            {track.notes.map((n) => {
+                              const lbl = formatNoteSpelling(
+                                n.step,
+                                n.alter,
+                                n.octave + octaveShift,
+                                notation,
+                              );
+                              return (
+                                <option key={n.index} value={n.index}>
+                                  Nota {n.index + 1} · {lbl} (Comp. {n.measure})
+                                </option>
+                              );
+                            })}
+                          </select>
+                          <button
+                            type="button"
+                            className="tone-step-btn"
+                            disabled={noteWindow.startIndex >= track.notes.length - 1}
+                            onClick={() =>
+                              applyNoteWindow(
+                                {
+                                  startIndex: Math.min(
+                                    track.notes.length - 1,
+                                    noteWindow.startIndex + 1,
+                                  ),
+                                  count: noteWindow.count,
+                                },
+                                false,
+                                mode !== 'listen-repeat',
+                              )
+                            }
+                            aria-label="Avançar 1 nota inicial"
+                          >
+                            ›
+                          </button>
+                        </div>
                         <small className="modal-hint-text">
-                          Ideal quando a frase termina na 1ª nota do compasso
-                          seguinte
+                          Dica: você também pode tocar em qualquer nota na partitura para começar o trecho nela.
                         </small>
                       </div>
-                      <div className="stepper-controls">
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={extraEndNotes <= 0}
-                          onClick={() =>
-                            applySectionRange({
-                              ...sectionRange,
-                              extraEndNotes: Math.max(0, extraEndNotes - 1),
-                            })
-                          }
-                          aria-label="Remover nota extra do final"
-                        >
-                          −
-                        </button>
-                        <span className="stepper-value">
-                          +{extraEndNotes}{' '}
-                          {extraEndNotes === 1 ? 'nota' : 'notas'}
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="modal-section">
+                      <div className="modal-section-head">
+                        <span>Tamanho padrão do bloco</span>
+                        <span className="modal-key-tag">
+                          {chunkSize === 'all'
+                            ? `${song.totalMeasures} comp.`
+                            : `${currentSpan} ${currentSpan === 1 ? 'compasso' : 'compassos'}`}
                         </span>
-                        <button
-                          type="button"
-                          className="tone-step-btn"
-                          disabled={extraEndNotes >= maxExtraEndNotes}
-                          onClick={() =>
-                            applySectionRange({
-                              ...sectionRange,
-                              extraEndNotes: Math.min(
-                                maxExtraEndNotes,
-                                extraEndNotes + 1,
-                              ),
-                            })
-                          }
-                          aria-label="Adicionar nota extra no final"
-                        >
-                          +
-                        </button>
                       </div>
+
+                      <div className="chunk-preset-grid">
+                        {availableChunkSizes.map((opt) => (
+                          <button
+                            key={String(opt.value)}
+                            type="button"
+                            className={`octave-opt-btn ${chunkSize === opt.value ? 'active' : ''}`}
+                            onClick={() => handleSelectChunkSize(opt.value)}
+                          >
+                            <strong>{opt.label}</strong>
+                          </button>
+                        ))}
+                      </div>
+
+                      {song.totalMeasures > 2 && (
+                        <div className="custom-span-stepper">
+                          <span className="stepper-label">Tamanho personalizado:</span>
+                          <div className="stepper-controls">
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={currentSpan <= 1}
+                              onClick={() =>
+                                handleSelectChunkSize(Math.max(1, currentSpan - 1))
+                              }
+                              aria-label="Diminuir tamanho do bloco"
+                            >
+                              −
+                            </button>
+                            <span className="stepper-value">{currentSpan} comp.</span>
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={currentSpan >= song.totalMeasures}
+                              onClick={() =>
+                                handleSelectChunkSize(
+                                  Math.min(song.totalMeasures, currentSpan + 1),
+                                )
+                              }
+                              aria-label="Aumentar tamanho do bloco"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+
+                    {chunkSize !== 'all' && suggestedSections.length > 1 && (() => {
+                      const baseKey = `${sectionRange.startMeasure}-${sectionRange.endMeasure}`;
+                      const activeBlockIdx = suggestedSections.findIndex(
+                        (s) => s.id === baseKey,
+                      );
+                      return (
+                        <div className="modal-section">
+                          <div className="modal-section-head">
+                            <span>Escolher bloco</span>
+                            <span className="modal-key-tag">
+                              {activeBlockIdx >= 0
+                                ? `${activeBlockIdx + 1} / ${suggestedSections.length}`
+                                : `${suggestedSections.length} blocos`}
+                            </span>
+                          </div>
+                          <div className="block-select-bar">
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={activeBlockIdx <= 0}
+                              onClick={() => {
+                                if (activeBlockIdx > 0) {
+                                  applySectionRange(
+                                    suggestedSections[activeBlockIdx - 1].range,
+                                    false,
+                                    true,
+                                  );
+                                }
+                              }}
+                              aria-label="Bloco anterior"
+                            >
+                              ‹
+                            </button>
+                            <select
+                              aria-label="Escolher bloco da música"
+                              className="block-select-input"
+                              value={activeBlockIdx >= 0 ? baseKey : ''}
+                              onChange={(e) => {
+                                const found = suggestedSections.find(
+                                  (s) => s.id === e.target.value,
+                                );
+                                if (found) {
+                                  setSettingsMenuOpen(false);
+                                  applySectionRange(found.range, false, true);
+                                }
+                              }}
+                            >
+                              {activeBlockIdx < 0 && (
+                                <option value="" disabled>
+                                  Personalizado ({passageLabel})
+                                </option>
+                              )}
+                              {suggestedSections.map((sec, idx) => {
+                                const isMastered = masteredSet.has(sec.id);
+                                return (
+                                  <option key={sec.id} value={sec.id}>
+                                    {isMastered ? '✓ ' : ''}
+                                    Bloco {idx + 1} · {sec.label}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={
+                                activeBlockIdx < 0 ||
+                                activeBlockIdx >= suggestedSections.length - 1
+                              }
+                              onClick={() => {
+                                if (
+                                  activeBlockIdx >= 0 &&
+                                  activeBlockIdx < suggestedSections.length - 1
+                                ) {
+                                  applySectionRange(
+                                    suggestedSections[activeBlockIdx + 1].range,
+                                    false,
+                                    true,
+                                  );
+                                }
+                              }}
+                              aria-label="Próximo bloco"
+                            >
+                              ›
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="modal-section">
+                      <div className="modal-section-head">
+                        <span>Intervalo manual de compassos</span>
+                      </div>
+                      <div className="modal-range-row">
+                        <label className="modal-range-field">
+                          <span>De</span>
+                          <select
+                            aria-label="Compasso inicial"
+                            value={sectionRange.startMeasure}
+                            onChange={(e) =>
+                              applySectionRange(
+                                {
+                                  startMeasure: Number(e.target.value),
+                                  endMeasure: Math.max(
+                                    Number(e.target.value),
+                                    sectionRange.endMeasure,
+                                  ),
+                                },
+                                true,
+                              )
+                            }
+                          >
+                            {Array.from(
+                              { length: song.totalMeasures },
+                              (_, i) => i + 1,
+                            ).map((m) => (
+                              <option key={m} value={m}>
+                                Compasso {m}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="modal-range-field">
+                          <span>Até</span>
+                          <select
+                            aria-label="Compasso final"
+                            value={sectionRange.endMeasure}
+                            onChange={(e) =>
+                              applySectionRange(
+                                {
+                                  startMeasure: Math.min(
+                                    sectionRange.startMeasure,
+                                    Number(e.target.value),
+                                  ),
+                                  endMeasure: Number(e.target.value),
+                                },
+                                true,
+                              )
+                            }
+                          >
+                            {Array.from(
+                              { length: song.totalMeasures },
+                              (_, i) => i + 1,
+                            ).map((m) => (
+                              <option key={m} value={m}>
+                                Compasso {m}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {!isWholeSongRange && maxExtraEndNotes > 0 && (
+                        <div className="custom-span-stepper">
+                          <div className="stepper-label-stack">
+                            <span className="stepper-label">
+                              Estender além do compasso {sectionRange.endMeasure}
+                            </span>
+                            <small className="modal-hint-text">
+                              Ideal quando a frase termina na 1ª nota do compasso
+                              seguinte
+                            </small>
+                          </div>
+                          <div className="stepper-controls">
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={extraEndNotes <= 0}
+                              onClick={() =>
+                                applySectionRange({
+                                  ...sectionRange,
+                                  extraEndNotes: Math.max(0, extraEndNotes - 1),
+                                })
+                              }
+                              aria-label="Remover nota extra do final"
+                            >
+                              −
+                            </button>
+                            <span className="stepper-value">
+                              +{extraEndNotes}{' '}
+                              {extraEndNotes === 1 ? 'nota' : 'notas'}
+                            </span>
+                            <button
+                              type="button"
+                              className="tone-step-btn"
+                              disabled={extraEndNotes >= maxExtraEndNotes}
+                              onClick={() =>
+                                applySectionRange({
+                                  ...sectionRange,
+                                  extraEndNotes: Math.min(
+                                    maxExtraEndNotes,
+                                    extraEndNotes + 1,
+                                  ),
+                                })
+                              }
+                              aria-label="Adicionar nota extra no final"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -2183,7 +3073,10 @@ export function PracticeSection({
           activeNoteIndex={editMode ? safeEditIndex : sheetActiveNoteIndex}
           noteStatuses={editMode ? {} : sheetNoteStatuses}
           noteBadges={editMode ? undefined : sheetNoteBadges}
-          sectionRange={!editMode && !isWholeSongRange ? sectionRange : null}
+          sectionRange={
+            !editMode && !isNoteScope && !isWholeSongRange ? sectionRange : null
+          }
+          noteIndexRange={!editMode ? activeNoteIndexRange : null}
           liveMidiFloat={
             editMode
               ? null
@@ -2415,7 +3308,7 @@ export function PracticeSection({
         <section className="completion-card prominent" aria-live="polite">
           <div className="completion-top">
             <div className="completion-copy">
-              <span className="completion-eyebrow">Bloco concluído</span>
+              <span className="completion-eyebrow">Trecho concluído</span>
               <h3>{passageLabel} finalizado!</h3>
               <p>
                 {nbnState.notes.length} notas afinadas ·{' '}
@@ -2447,11 +3340,11 @@ export function PracticeSection({
             >
               ↺ Recomeçar trecho
             </button>
-            {nextPassageRange && nextPassageLabel ? (
+            {canGoNextPassage && nextPassageLabel ? (
               <button
                 type="button"
                 className="btn-primary completion-btn"
-                onClick={() => applySectionRange(nextPassageRange, false, true)}
+                onClick={() => handleGoNextPassage(true)}
               >
                 Próximo ({nextPassageLabel}) →
               </button>
@@ -2466,7 +3359,7 @@ export function PracticeSection({
             )}
           </div>
 
-          {!nextPassageRange && !isWholeSongRange && (
+          {!canGoNextPassage && !isWholeSongRange && (
             <button
               type="button"
               className="completion-link-btn"
@@ -2487,7 +3380,8 @@ export function PracticeSection({
               <p>
                 {secState.sectionNotes.length}/{secState.sectionNotes.length}{' '}
                 notas seguidas sem erro · {secState.attempts}{' '}
-                {secState.attempts === 1 ? 'tentativa' : 'tentativas'}
+                {secState.attempts === 1 ? 'tentativa' : 'tentativas'} ·
+                Repetição #{secReps}
               </p>
             </div>
             <div className="score-badge great" aria-label="Trecho dominado">
@@ -2499,15 +3393,15 @@ export function PracticeSection({
             <button
               type="button"
               className="btn-secondary completion-btn"
-              onClick={handleRestartSection}
+              onClick={() => handleRestartSection(true)}
             >
               ↺ Recomeçar trecho
             </button>
-            {nextPassageRange && nextPassageLabel ? (
+            {canGoNextPassage && nextPassageLabel ? (
               <button
                 type="button"
                 className="btn-primary completion-btn"
-                onClick={() => applySectionRange(nextPassageRange, false, true)}
+                onClick={() => handleGoNextPassage(true)}
               >
                 Próximo ({nextPassageLabel}) →
               </button>
@@ -2522,7 +3416,7 @@ export function PracticeSection({
             )}
           </div>
 
-          {!nextPassageRange && !isWholeSongRange && (
+          {!canGoNextPassage && !isWholeSongRange && (
             <button
               type="button"
               className="completion-link-btn"
@@ -2534,159 +3428,418 @@ export function PracticeSection({
         </section>
       )}
 
-      {/* Redesigned Live Pitch HUD (Stage 1 & Stage 2 while practicing) */}
-      {(mode === 'note-by-note' || mode === 'section') && !isBlockFinished && (
-        <section
-          className={`coach-card hud-card state-${coachTone}`}
-          data-direction={activeDirection}
-        >
-          {/* Compact progress header */}
-          <div className="hud-meta-row">
-            <span className="hud-meta-text">
-              {mode === 'section'
-                ? `${passageLabel} · Sequência ${secState.currentStreak}/${secState.sectionNotes.length} · Melhor ${secState.bestStreak}`
-                : `${passageLabel} · Nota ${Math.min(nbnState.currentIndex + 1, nbnState.notes.length)}/${nbnState.notes.length} (${nbnProgressPct}%) · Rep. #${nbnReps}`}
-            </span>
-          </div>
-
-          {mode === 'section' && secState.sectionNotes.length > 0 && (
-            <div className="streak-bar-track" aria-hidden="true">
-              <div
-                className={`streak-bar-fill ${secState.passed ? 'passed' : ''}`}
-                style={{
-                  width: `${Math.round((secState.currentStreak / secState.sectionNotes.length) * 100)}%`,
-                }}
-              />
+      {isListenRepeatCompleted && (
+        <section className="completion-card prominent" aria-live="polite">
+          <div className="completion-top">
+            <div className="completion-copy">
+              <span className="completion-eyebrow">Ouça e Cante concluído</span>
+              <h3>{passageLabel} repetido!</h3>
+              <p>
+                {nbnState.notes.length}{' '}
+                {nbnState.notes.length === 1 ? 'nota afinada' : 'notas afinadas'}{' '}
+                ·{' '}
+                {nbnState.totalErrors === 0
+                  ? 'nenhum erro'
+                  : `${nbnState.totalErrors} ${nbnState.totalErrors === 1 ? 'ajuste' : 'ajustes'}`}{' '}
+                · Repetição #{lrReps}
+              </p>
             </div>
-          )}
-
-          {/* Side-by-Side Target vs. You Pitch Readout */}
-          <div className="pitch-compare-grid">
-            <div className="pitch-box target-box">
-              <span className="pitch-box-label">Nota Alvo</span>
-              <strong className="pitch-box-note">
-                {currentNoteLabel || '—'}
-              </strong>
-              <span className="pitch-box-sub">
-                {activeScoreNote?.lyric ? `"${activeScoreNote.lyric}"` : 'Toque na nota p/ ouvir'}
-              </span>
-            </div>
-
-            <div className={`pitch-box you-box dir-${activeDirection}`}>
-              <span className="pitch-box-label">Você está em</span>
-              <strong className="pitch-box-note">
-                {liveNoteLabel ?? '—'}
-              </strong>
-              <span className="pitch-box-sub">{liveDistanceText}</span>
+            <div
+              className={`score-badge ${
+                nbnFirstTryPct >= 85
+                  ? 'great'
+                  : nbnFirstTryPct >= 60
+                    ? 'good'
+                    : 'needs-work'
+              }`}
+              title="Precisão de primeira tentativa"
+            >
+              {nbnFirstTryPct}%
             </div>
           </div>
 
-          {/* High-Contrast Visual Distance Meter */}
-          <div className="hud-meter-block" aria-label="Distância até a nota alvo">
-            <div className="hud-meter-labels">
-              <span className={activeDirection === 'flat' ? 'lit-flat' : ''}>
-                ♭ Grave (suba)
-              </span>
-              <span className={activeDirection === 'in-tune' ? 'lit-tune' : ''}>
-                Alvo ±{errorMarginPercent}%
-              </span>
-              <span className={activeDirection === 'sharp' ? 'lit-sharp' : ''}>
-                (desça) Agudo ♯
-              </span>
-            </div>
-            <div className="mini-meter-track hud-meter-track">
-              <div
-                className="mini-meter-sweet"
-                style={{ width: `${sweetWidthPercent}%` }}
-              />
-              <div className="mini-meter-zero" />
-              {rawDevPct !== null && (
-                <div
-                  className={`mini-meter-dot hud-meter-dot dir-${activeDirection}`}
-                  style={{ left: `${pointerPercent}%` }}
-                />
-              )}
-            </div>
-          </div>
-
-          <div className={`guidance-pill state-${coachTone}`}>{guidanceText}</div>
-
-          {/* Ergonomic Secondary Controls with Clear Labels */}
-          <div className="hud-controls-row">
-            {mode === 'note-by-note' && (
-              <button
-                type="button"
-                className="hud-ctrl-btn"
-                disabled={nbnState.currentIndex <= 0}
-                onClick={() => {
-                  const prev = jumpNoteByNote(
-                    nbnStateRef.current,
-                    nbnStateRef.current.currentIndex - 1,
-                  );
-                  nbnStateRef.current = prev;
-                  setNbnState(prev);
-                }}
-              >
-                ← Anterior
-              </button>
-            )}
-
-            {activeScoreNote && (
-              <button
-                type="button"
-                className="hud-ctrl-btn"
-                onClick={() =>
-                  playReferenceNote(activeScoreNote.midi + octaveShift * 12)
-                }
-              >
-                ♪ Ouvir nota
-              </button>
-            )}
-
-            {mode === 'note-by-note' && (
-              <button
-                type="button"
-                className="hud-ctrl-btn"
-                disabled={nbnState.currentIndex >= nbnState.notes.length - 1}
-                onClick={() => {
-                  const next = jumpNoteByNote(
-                    nbnStateRef.current,
-                    nbnStateRef.current.currentIndex + 1,
-                  );
-                  nbnStateRef.current = next;
-                  setNbnState(next);
-                }}
-              >
-                Próxima →
-              </button>
-            )}
-
+          <div className="completion-actions-grid">
             <button
               type="button"
-              className="hud-ctrl-btn"
-              onClick={() =>
-                mode === 'section'
-                  ? handleRestartSection()
-                  : handleRepeatNbn(false)
-              }
+              className="btn-secondary completion-btn"
+              onClick={() => {
+                setLrReps((r) => r + 1);
+                void startListenRepeatCycle(activePassageNotes, true);
+              }}
             >
-              ↺ Reiniciar
+              ↺ Ouvir e repetir
             </button>
+            {canGoNextPassage && nextPassageLabel ? (
+              <button
+                type="button"
+                className="btn-primary completion-btn"
+                onClick={() => handleGoNextPassage(true)}
+              >
+                Próximo ({nextPassageLabel}) →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary completion-btn"
+                onClick={handleGoToFirstBlock}
+              >
+                ↺ Voltar ao início
+              </button>
+            )}
           </div>
         </section>
       )}
 
+      {/* Redesigned Live Pitch HUD (Stage 1, Stage 2 & Stage 4 while practicing) */}
+      {(mode === 'note-by-note' ||
+        mode === 'section' ||
+        mode === 'listen-repeat') &&
+        !isBlockFinished && (
+          <section
+            className={`coach-card hud-card state-${coachTone}`}
+            data-direction={activeDirection}
+          >
+            {/* 1-Line Quick Passage Nav + Auto-Loop Toggle */}
+            <div className="hud-quick-bar">
+              <div className="hud-passage-nav">
+                <button
+                  type="button"
+                  className="hud-step-btn"
+                  disabled={!canGoPrevPassage}
+                  onClick={() => handleGoPrevPassage(true)}
+                  title="Trecho anterior"
+                  aria-label="Trecho anterior"
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  className="hud-passage-trigger"
+                  onClick={() => {
+                    setSettingsTab('passage');
+                    setSettingsMenuOpen(true);
+                  }}
+                  title={`Ajustar trecho (${nbnProgressPct}% concluído) — escolha por compassos ou 2/3/N notas`}
+                >
+                  <span aria-hidden="true">◫</span>
+                  <span className="hud-passage-label">{passageLabel}</span>
+                  <span className="hud-passage-progress">
+                    {mode === 'section'
+                      ? `${secState.currentStreak}/${secState.sectionNotes.length}${secReps > 1 ? ` · #${secReps}` : ''}`
+                      : mode === 'listen-repeat'
+                        ? `${Math.min(nbnState.currentIndex + 1, nbnState.notes.length)}/${nbnState.notes.length}${lrReps > 1 ? ` · #${lrReps}` : ''}`
+                        : `${Math.min(nbnState.currentIndex + 1, nbnState.notes.length)}/${nbnState.notes.length}${nbnReps > 1 ? ` · #${nbnReps}` : ''}`}
+                  </span>
+                  <span className="topbar-caret" aria-hidden="true">▾</span>
+                </button>
+                <button
+                  type="button"
+                  className="hud-step-btn"
+                  disabled={!canGoNextPassage}
+                  onClick={() => handleGoNextPassage(true)}
+                  title="Próximo trecho"
+                  aria-label="Próximo trecho"
+                >
+                  ›
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className={`hud-loop-toggle ${autoLoop ? 'active' : ''}`}
+                aria-pressed={autoLoop}
+                onClick={handleToggleAutoLoop}
+                title={
+                  autoLoop
+                    ? 'Repetição automática ativa: mostra o feedback ao final e reinicia'
+                    : 'Ativar repetição automática com feedback ao final'
+                }
+              >
+                <span aria-hidden="true">↻</span>
+                <span>Repetir</span>
+              </button>
+            </div>
+
+            {/* 1-Tap Note Count Strip when studying by Notes or in Ouça e Cante */}
+            {isNoteScope && track.notes.length >= 2 && (
+              <div
+                className="lr-count-row"
+                role="group"
+                aria-label="Quantidade de notas do trecho"
+              >
+                <span className="lr-count-label">Notas:</span>
+                <div className="lr-count-pills">
+                  {NOTE_COUNT_PRESETS.filter(
+                    (n) => n <= Math.max(2, track.notes.length),
+                  ).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      className={`lr-count-pill ${noteWindow.count === count ? 'active' : ''}`}
+                      onClick={() =>
+                        applyNoteWindow(
+                          { startIndex: noteWindow.startIndex, count },
+                          mode === 'listen-repeat',
+                          mode !== 'listen-repeat',
+                        )
+                      }
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+                <div className="lr-count-step">
+                  <button
+                    type="button"
+                    className="lr-step-btn"
+                    disabled={noteWindow.count <= 2}
+                    onClick={() =>
+                      applyNoteWindow(
+                        {
+                          startIndex: noteWindow.startIndex,
+                          count: Math.max(2, noteWindow.count - 1),
+                        },
+                        mode === 'listen-repeat',
+                        mode !== 'listen-repeat',
+                      )
+                    }
+                    aria-label="Diminuir 1 nota"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-step-btn"
+                    disabled={
+                      noteWindow.count >= Math.min(32, track.notes.length)
+                    }
+                    onClick={() =>
+                      applyNoteWindow(
+                        {
+                          startIndex: noteWindow.startIndex,
+                          count: Math.min(
+                            Math.min(32, track.notes.length),
+                            noteWindow.count + 1,
+                          ),
+                        },
+                        mode === 'listen-repeat',
+                        mode !== 'listen-repeat',
+                      )
+                    }
+                    aria-label="Aumentar 1 nota"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Inline Auto-Loop Feedback Banner */}
+            {loopBanner && (
+              <div
+                className="loop-feedback-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="loop-feedback-copy">
+                  <strong>{loopBanner.title}</strong>
+                  <span>{loopBanner.detail}</span>
+                </div>
+                {loopBanner.scorePct !== undefined && (
+                  <span className="loop-feedback-score">
+                    {loopBanner.scorePct}%
+                  </span>
+                )}
+              </div>
+            )}
+
+            {mode === 'section' && secState.sectionNotes.length > 0 && (
+              <div className="streak-bar-track" aria-hidden="true">
+                <div
+                  className={`streak-bar-fill ${secState.passed ? 'passed' : ''}`}
+                  style={{
+                    width: `${Math.round((secState.currentStreak / secState.sectionNotes.length) * 100)}%`,
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Side-by-Side Target vs. You Pitch Readout */}
+            <div className="pitch-compare-grid">
+              <div className="pitch-box target-box">
+                <span className="pitch-box-label">
+                  {mode === 'listen-repeat' && lrPhase === 'listening'
+                    ? 'Tocando Agora'
+                    : 'Nota Alvo'}
+                </span>
+                <strong className="pitch-box-note">
+                  {currentNoteLabel || '—'}
+                </strong>
+                <span className="pitch-box-sub">
+                  {activeScoreNote?.lyric
+                    ? `"${activeScoreNote.lyric}"`
+                    : isNoteScope
+                      ? 'Toque numa nota p/ mover'
+                      : 'Toque na nota p/ ouvir'}
+                </span>
+              </div>
+
+              <div className={`pitch-box you-box dir-${activeDirection}`}>
+                <span className="pitch-box-label">Você está em</span>
+                <strong className="pitch-box-note">
+                  {liveNoteLabel ?? '—'}
+                </strong>
+                <span className="pitch-box-sub">{liveDistanceText}</span>
+              </div>
+            </div>
+
+            {/* High-Contrast Visual Distance Meter */}
+            <div className="hud-meter-block" aria-label="Distância até a nota alvo">
+              <div className="hud-meter-labels">
+                <span className={activeDirection === 'flat' ? 'lit-flat' : ''}>
+                  ♭ Grave (suba)
+                </span>
+                <span className={activeDirection === 'in-tune' ? 'lit-tune' : ''}>
+                  Alvo ±{errorMarginPercent}%
+                </span>
+                <span className={activeDirection === 'sharp' ? 'lit-sharp' : ''}>
+                  (desça) Agudo ♯
+                </span>
+              </div>
+              <div className="mini-meter-track hud-meter-track">
+                <div
+                  className="mini-meter-sweet"
+                  style={{ width: `${sweetWidthPercent}%` }}
+                />
+                <div className="mini-meter-zero" />
+                {rawDevPct !== null && (
+                  <div
+                    className={`mini-meter-dot hud-meter-dot dir-${activeDirection}`}
+                    style={{ left: `${pointerPercent}%` }}
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className={`guidance-pill state-${coachTone}`}>{guidanceText}</div>
+
+            {/* Ergonomic Secondary Controls with Clear Labels */}
+            <div className="hud-controls-row">
+              {mode === 'note-by-note' && (
+                <button
+                  type="button"
+                  className="hud-ctrl-btn"
+                  disabled={nbnState.currentIndex <= 0}
+                  onClick={() => {
+                    const prev = jumpNoteByNote(
+                      nbnStateRef.current,
+                      nbnStateRef.current.currentIndex - 1,
+                    );
+                    nbnStateRef.current = prev;
+                    setNbnState(prev);
+                  }}
+                >
+                  ← Anterior
+                </button>
+              )}
+
+              {activeScoreNote && (
+                <button
+                  type="button"
+                  className="hud-ctrl-btn"
+                  disabled={mode === 'listen-repeat' && lrPhase === 'listening'}
+                  onClick={() =>
+                    playReferenceNote(activeScoreNote.midi + octaveShift * 12)
+                  }
+                >
+                  ♪ Ouvir nota
+                </button>
+              )}
+
+              {mode === 'note-by-note' && (
+                <button
+                  type="button"
+                  className="hud-ctrl-btn"
+                  disabled={nbnState.currentIndex >= nbnState.notes.length - 1}
+                  onClick={() => {
+                    const next = jumpNoteByNote(
+                      nbnStateRef.current,
+                      nbnStateRef.current.currentIndex + 1,
+                    );
+                    nbnStateRef.current = next;
+                    setNbnState(next);
+                  }}
+                >
+                  Próxima →
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="hud-ctrl-btn"
+                onClick={() => {
+                  if (mode === 'section') {
+                    handleRestartSection();
+                  } else if (mode === 'listen-repeat') {
+                    void startListenRepeatCycle(activePassageNotes, false);
+                  } else {
+                    handleRepeatNbn(false);
+                  }
+                }}
+              >
+                {mode === 'listen-repeat' ? '↺ Ouvir de novo' : '↺ Reiniciar'}
+              </button>
+            </div>
+          </section>
+        )}
+
       {/* Stage 3 Live Rhythm HUD */}
       {mode === 'rhythm' && rhythmState.phase !== 'finished' && (
         <section className="coach-card hud-card">
-          <div className="hud-meta-row">
-            <span className="hud-meta-text">
-              {rhythmState.phase === 'running'
-                ? `${passageLabel} · Compasso ${activeScoreNote?.measure ?? 1}`
-                : rhythmState.phase === 'count-in'
-                  ? 'Contagem de entrada...'
-                  : `${passageLabel} · ${rhythmNotes.length} notas a ${effectiveBpm} BPM`}
-            </span>
+          <div className="hud-quick-bar">
+            <div className="hud-passage-nav">
+              <button
+                type="button"
+                className="hud-step-btn"
+                disabled={isRhythmActive || !canGoPrevPassage}
+                onClick={() => handleGoPrevPassage(true)}
+                title="Trecho anterior"
+                aria-label="Trecho anterior"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="hud-passage-trigger"
+                disabled={isRhythmActive}
+                onClick={() => {
+                  setSettingsTab('passage');
+                  setSettingsMenuOpen(true);
+                }}
+                title="Alterar trecho"
+              >
+                <span aria-hidden="true">◫</span>
+                <span className="hud-passage-label">{passageLabel}</span>
+                <span className="hud-passage-progress">
+                  {rhythmState.phase === 'running'
+                    ? `Comp. ${activeScoreNote?.measure ?? 1}`
+                    : rhythmState.phase === 'count-in'
+                      ? 'Contagem...'
+                      : `${effectiveBpm} BPM`}
+                </span>
+                <span className="topbar-caret" aria-hidden="true">▾</span>
+              </button>
+              <button
+                type="button"
+                className="hud-step-btn"
+                disabled={isRhythmActive || !canGoNextPassage}
+                onClick={() => handleGoNextPassage(true)}
+                title="Próximo trecho"
+                aria-label="Próximo trecho"
+              >
+                ›
+              </button>
+            </div>
           </div>
 
           <div className="pitch-compare-grid">
@@ -2834,11 +3987,11 @@ export function PracticeSection({
               >
                 ↺ Recomeçar trecho
               </button>
-              {nextPassageRange && nextPassageLabel && (
+              {canGoNextPassage && nextPassageLabel && (
                 <button
                   type="button"
                   className="btn-primary completion-btn"
-                  onClick={() => applySectionRange(nextPassageRange, false, true)}
+                  onClick={() => handleGoNextPassage(true)}
                 >
                   Próximo ({nextPassageLabel}) →
                 </button>
@@ -2874,6 +4027,47 @@ export function PracticeSection({
           >
             ✓ Concluir Edição
           </button>
+        </div>
+      ) : mode === 'listen-repeat' ? (
+        <div className="practice-action-row">
+          <button
+            type="button"
+            className={`btn-secondary ${lrPhase === 'listening' ? 'playing' : ''}`}
+            disabled={activePassageNotes.length === 0}
+            onClick={() => {
+              if (lrPhase === 'listening') {
+                handleStopListenRepeat();
+              } else {
+                void startListenRepeatCycle(activePassageNotes, false);
+              }
+            }}
+          >
+            {lrPhase === 'listening' ? '■ Parar áudio' : '♪ Ouvir frase'}
+          </button>
+
+          {lrPhase === 'idle' || lrPhase === 'completed' ? (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={activePassageNotes.length === 0}
+              onClick={() => void startListenRepeatCycle(activePassageNotes, true)}
+            >
+              ▶ Iniciar Ouça e Cante
+            </button>
+          ) : lrPhase === 'listening' ? (
+            <button type="button" className="btn-primary mic-active" disabled>
+              ♪ Ouvindo ({activePassageNotes.length}{' '}
+              {activePassageNotes.length === 1 ? 'nota' : 'notas'})...
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`btn-primary ${isListening ? 'mic-active' : ''}`}
+              onClick={onToggleMic}
+            >
+              {isListening ? 'Pausar Microfone' : 'Ativar Microfone'}
+            </button>
+          )}
         </div>
       ) : (
         <div className="practice-action-row">

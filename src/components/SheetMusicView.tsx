@@ -29,6 +29,8 @@ interface SheetMusicViewProps {
   noteStatuses?: Record<number, NoteVisualStatus>;
   noteBadges?: Record<number, string>;
   sectionRange?: MeasureRange | null;
+  /** Optional inclusive global note index window for 2-note / 3-note / N-note drill highlighting. */
+  noteIndexRange?: { startIndex: number; endIndex: number } | null;
   liveMidiFloat?: number | null;
   liveDirection?: TuningDirection | 'idle';
   /** Detected note name currently being sung/played (e.g. "F#4" or "Fá#4"). */
@@ -96,6 +98,7 @@ export function SheetMusicView({
   noteStatuses = {},
   noteBadges = {},
   sectionRange = null,
+  noteIndexRange = null,
   liveMidiFloat = null,
   liveDirection = 'idle',
   liveNoteLabel = null,
@@ -178,6 +181,18 @@ export function SheetMusicView({
   );
 
   const sectionNoteIndexSet = useMemo(() => {
+    if (noteIndexRange) {
+      const set = new Set<number>();
+      for (const item of layout.notes) {
+        if (
+          item.note.index >= noteIndexRange.startIndex &&
+          item.note.index <= noteIndexRange.endIndex
+        ) {
+          set.add(item.note.index);
+        }
+      }
+      return set;
+    }
     if (!sectionRange) return null;
     const start = Math.min(sectionRange.startMeasure, sectionRange.endMeasure);
     const end = Math.max(sectionRange.startMeasure, sectionRange.endMeasure);
@@ -199,9 +214,24 @@ export function SheetMusicView({
       set.add(layout.notes[i].note.index);
     }
     return set;
-  }, [layout.notes, sectionRange]);
+  }, [layout.notes, sectionRange, noteIndexRange]);
 
   const sectionHighlight = useMemo(() => {
+    if (noteIndexRange) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const item of layout.notes) {
+        if (
+          item.note.index >= noteIndexRange.startIndex &&
+          item.note.index <= noteIndexRange.endIndex
+        ) {
+          minX = Math.min(minX, item.x - 22);
+          maxX = Math.max(maxX, item.x + 22);
+        }
+      }
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return null;
+      return { x: Math.max(14, minX), width: Math.max(44, maxX - Math.max(14, minX)) };
+    }
     if (!sectionRange) return null;
     const first = layout.measures.find(
       (m) => m.measureNumber === sectionRange.startMeasure,
@@ -221,7 +251,7 @@ export function SheetMusicView({
       endX = Math.max(endX, maxNoteX);
     }
     return { x: first.startX, width: endX - first.startX };
-  }, [layout.measures, layout.notes, sectionRange, sectionNoteIndexSet]);
+  }, [layout.measures, layout.notes, sectionRange, noteIndexRange, sectionNoteIndexSet]);
 
   const clampedHold = Math.max(0, Math.min(1, holdProgress));
   const ringRadius = 17;
