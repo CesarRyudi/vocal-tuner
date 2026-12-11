@@ -60,8 +60,8 @@ import {
   buildSuggestedSections,
   createSectionPracticeState,
   extractSectionNotes,
+  findFirstNonEmptyRange,
   formatPassageLabel,
-  formatSectionKey,
   getNextPassageRange,
   stepSectionPractice,
   type ChunkSizeOption,
@@ -164,15 +164,16 @@ export function PracticeSection({
     defaultChunkSizeForSong(song.totalMeasures),
   );
   const suggestedSections = useMemo(
-    () => buildSuggestedSections(song.totalMeasures, chunkSize),
-    [song.totalMeasures, chunkSize],
+    () => buildSuggestedSections(song.totalMeasures, chunkSize, track.notes),
+    [song.totalMeasures, chunkSize, track.notes],
   );
-  const [sectionRange, setSectionRange] = useState<MeasureRange>(
-    () =>
-      buildSuggestedSections(
-        song.totalMeasures,
-        defaultChunkSizeForSong(song.totalMeasures),
-      )[0]?.range ?? { startMeasure: 1, endMeasure: song.totalMeasures },
+  const [sectionRange, setSectionRange] = useState<MeasureRange>(() =>
+    findFirstNonEmptyRange(
+      track.notes,
+      song.totalMeasures,
+      defaultChunkSizeForSong(song.totalMeasures),
+      1,
+    ),
   );
 
   const isWholeSongRange =
@@ -310,10 +311,12 @@ export function PracticeSection({
 
     const nextChunk = defaultChunkSizeForSong(song.totalMeasures);
     setChunkSize(nextChunk);
-    const initialRange = buildSuggestedSections(
+    const initialRange = findFirstNonEmptyRange(
+      track.notes,
       song.totalMeasures,
       nextChunk,
-    )[0]?.range ?? { startMeasure: 1, endMeasure: song.totalMeasures };
+      1,
+    );
     setSectionRange(initialRange);
 
     const passageNotes = extractSectionNotes(track.notes, initialRange);
@@ -461,11 +464,24 @@ export function PracticeSection({
         0,
         Math.min(notesAfterEnd, Math.round(nextRange.extraEndNotes ?? 0)),
       );
-      const clamped: MeasureRange = {
+      let clamped: MeasureRange = {
         startMeasure,
         endMeasure,
         ...(clampedExtra > 0 ? { extraEndNotes: clampedExtra } : {}),
       };
+
+      let passageNotes = extractSectionNotes(track.notes, clamped);
+      if (passageNotes.length === 0 && track.notes.length > 0) {
+        const span = Math.max(1, endMeasure - startMeasure + 1);
+        clamped = findFirstNonEmptyRange(
+          track.notes,
+          song.totalMeasures,
+          span,
+          startMeasure,
+        );
+        passageNotes = extractSectionNotes(track.notes, clamped);
+      }
+
       setSectionRange(clamped);
 
       if (syncChunkSize) {
@@ -477,7 +493,6 @@ export function PracticeSection({
         );
       }
 
-      const passageNotes = extractSectionNotes(track.notes, clamped);
       const freshNbn = createNoteByNoteState(passageNotes);
       nbnStateRef.current = freshNbn;
       setNbnState(freshNbn);
@@ -503,19 +518,15 @@ export function PracticeSection({
           ? 'all'
           : Math.max(1, Math.round(nextSize));
       setChunkSize(normalized);
-      const sections = buildSuggestedSections(song.totalMeasures, normalized);
-      // Keep the chunk that contains the current start measure
-      const matching =
-        sections.find(
-          (s) =>
-            sectionRange.startMeasure >= s.range.startMeasure &&
-            sectionRange.startMeasure <= s.range.endMeasure,
-        ) ?? sections[0];
-      if (matching) {
-        applySectionRange(matching.range);
-      }
+      const nextRange = findFirstNonEmptyRange(
+        track.notes,
+        song.totalMeasures,
+        normalized,
+        sectionRange.startMeasure,
+      );
+      applySectionRange(nextRange);
     },
-    [song.totalMeasures, sectionRange.startMeasure, applySectionRange],
+    [track.notes, song.totalMeasures, sectionRange.startMeasure, applySectionRange],
   );
 
   const finalizeRhythmProgress = useCallback(
@@ -945,8 +956,8 @@ export function PracticeSection({
     sectionRange.endMeasure - sectionRange.startMeasure + 1,
   );
   const nextPassageRange = useMemo(
-    () => getNextPassageRange(sectionRange, song.totalMeasures),
-    [sectionRange, song.totalMeasures],
+    () => getNextPassageRange(sectionRange, song.totalMeasures, track.notes),
+    [sectionRange, song.totalMeasures, track.notes],
   );
   const nextPassageLabel = nextPassageRange
     ? formatPassageLabel(nextPassageRange, song.totalMeasures)
@@ -1036,15 +1047,13 @@ export function PracticeSection({
   };
 
   const handleGoToFirstBlock = () => {
-    const span = chunkSize === 'all' ? song.totalMeasures : currentSpan;
-    applySectionRange(
-      {
-        startMeasure: 1,
-        endMeasure: Math.min(song.totalMeasures, span),
-      },
-      false,
-      true,
+    const firstRange = findFirstNonEmptyRange(
+      track.notes,
+      song.totalMeasures,
+      chunkSize === 'all' ? 'all' : currentSpan,
+      1,
     );
+    applySectionRange(firstRange, false, true);
   };
 
   const PRACTICE_MODES: ReadonlyArray<{
@@ -1309,34 +1318,95 @@ export function PracticeSection({
                   )}
                 </div>
 
-                {chunkSize !== 'all' && suggestedSections.length > 1 && (
-                  <div className="modal-section">
-                    <div className="modal-section-head">
-                      <span>Escolher bloco ({suggestedSections.length})</span>
-                    </div>
-                    <div className="section-chips-row modal-chips">
-                      {suggestedSections.map((sec) => {
-                        const isCurrent =
-                          sec.id === formatSectionKey(sectionRange);
-                        const isMastered = masteredSet.has(sec.id);
-                        return (
-                          <button
-                            key={sec.id}
-                            type="button"
-                            className={`section-chip ${isCurrent ? 'active' : ''} ${isMastered ? 'mastered' : ''}`}
-                            onClick={() => {
+                {chunkSize !== 'all' && suggestedSections.length > 1 && (() => {
+                  const baseKey = `${sectionRange.startMeasure}-${sectionRange.endMeasure}`;
+                  const activeBlockIdx = suggestedSections.findIndex(
+                    (s) => s.id === baseKey,
+                  );
+                  return (
+                    <div className="modal-section">
+                      <div className="modal-section-head">
+                        <span>Escolher bloco</span>
+                        <span className="modal-key-tag">
+                          {activeBlockIdx >= 0
+                            ? `${activeBlockIdx + 1} / ${suggestedSections.length}`
+                            : `${suggestedSections.length} blocos`}
+                        </span>
+                      </div>
+                      <div className="block-select-bar">
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={activeBlockIdx <= 0}
+                          onClick={() => {
+                            if (activeBlockIdx > 0) {
+                              applySectionRange(
+                                suggestedSections[activeBlockIdx - 1].range,
+                                false,
+                                true,
+                              );
+                            }
+                          }}
+                          aria-label="Bloco anterior"
+                        >
+                          ‹
+                        </button>
+                        <select
+                          aria-label="Escolher bloco da música"
+                          className="block-select-input"
+                          value={activeBlockIdx >= 0 ? baseKey : ''}
+                          onChange={(e) => {
+                            const found = suggestedSections.find(
+                              (s) => s.id === e.target.value,
+                            );
+                            if (found) {
                               setSettingsMenuOpen(false);
-                              applySectionRange(sec.range, false, true);
-                            }}
-                          >
-                            {isMastered && <span aria-hidden="true">✓</span>}
-                            <span>{sec.label}</span>
-                          </button>
-                        );
-                      })}
+                              applySectionRange(found.range, false, true);
+                            }
+                          }}
+                        >
+                          {activeBlockIdx < 0 && (
+                            <option value="" disabled>
+                              Personalizado ({passageLabel})
+                            </option>
+                          )}
+                          {suggestedSections.map((sec, idx) => {
+                            const isMastered = masteredSet.has(sec.id);
+                            return (
+                              <option key={sec.id} value={sec.id}>
+                                {isMastered ? '✓ ' : ''}
+                                Bloco {idx + 1} · {sec.label}
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={
+                            activeBlockIdx < 0 ||
+                            activeBlockIdx >= suggestedSections.length - 1
+                          }
+                          onClick={() => {
+                            if (
+                              activeBlockIdx >= 0 &&
+                              activeBlockIdx < suggestedSections.length - 1
+                            ) {
+                              applySectionRange(
+                                suggestedSections[activeBlockIdx + 1].range,
+                                false,
+                                true,
+                              );
+                            }
+                          }}
+                          aria-label="Próximo bloco"
+                        >
+                          ›
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div className="modal-section">
                   <div className="modal-section-head">

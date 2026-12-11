@@ -98,11 +98,13 @@ export function formatPassageLabel(
 
 /**
  * Advances to the next contiguous passage preserving the exact measure span of the current block.
- * E.g. Comp. 1–5 (5 measures) -> Comp. 6–10 -> Comp. 11–12 (clamped to totalMeasures) -> null.
+ * When `allNotes` is provided, automatically skips rest-only interludes so the user lands
+ * directly on the next block containing notes.
  */
 export function getNextPassageRange(
   current: MeasureRange,
   totalMeasures: number,
+  allNotes?: ScoreNote[],
 ): MeasureRange | null {
   const safeTotal = Math.max(1, totalMeasures);
   const start = Math.max(1, Math.min(safeTotal, Math.min(current.startMeasure, current.endMeasure)));
@@ -111,14 +113,66 @@ export function getNextPassageRange(
   if (end >= safeTotal) return null;
 
   const span = Math.max(1, end - start + 1);
-  const nextStart = end + 1;
+  let nextStart = end + 1;
+
+  if (allNotes && allNotes.length > 0) {
+    const nextNoteAfterCurrent = allNotes.find((n) => n.measure >= nextStart);
+    if (!nextNoteAfterCurrent) return null;
+    if (nextNoteAfterCurrent.measure > nextStart + span - 1) {
+      nextStart = nextNoteAfterCurrent.measure;
+    }
+  }
+
   const nextEnd = Math.min(safeTotal, nextStart + span - 1);
   return { startMeasure: nextStart, endMeasure: nextEnd, extraEndNotes: 0 };
+}
+
+/**
+ * Finds the first playable (non-empty) passage range for a given chunkSize,
+ * starting at or after `preferredStartMeasure`, falling back to the first note in the song.
+ */
+export function findFirstNonEmptyRange(
+  allNotes: ScoreNote[],
+  totalMeasures: number,
+  chunkSize: ChunkSizeOption,
+  preferredStartMeasure = 1,
+): MeasureRange {
+  const safeTotal = Math.max(1, totalMeasures);
+  if (allNotes.length === 0 || chunkSize === 'all' || chunkSize >= safeTotal) {
+    return { startMeasure: 1, endMeasure: safeTotal };
+  }
+
+  const sections = buildSuggestedSections(safeTotal, chunkSize);
+  // 1. Prefer the chunk containing preferredStartMeasure if it has notes
+  const containing = sections.find(
+    (s) =>
+      preferredStartMeasure >= s.range.startMeasure &&
+      preferredStartMeasure <= s.range.endMeasure &&
+      extractSectionNotes(allNotes, s.range).length > 0,
+  );
+  if (containing) return containing.range;
+
+  // 2. Otherwise jump to the next chunk at/after preferredStartMeasure that has notes
+  const nextNonEmpty = sections.find(
+    (s) =>
+      s.range.endMeasure >= preferredStartMeasure &&
+      extractSectionNotes(allNotes, s.range).length > 0,
+  );
+  if (nextNonEmpty) return nextNonEmpty.range;
+
+  // 3. Fallback to the very first chunk in the song that contains notes
+  const firstNonEmpty = sections.find(
+    (s) => extractSectionNotes(allNotes, s.range).length > 0,
+  );
+  if (firstNonEmpty) return firstNonEmpty.range;
+
+  return { startMeasure: 1, endMeasure: safeTotal };
 }
 
 export function buildSuggestedSections(
   totalMeasures: number,
   chunkSize: ChunkSizeOption = 2,
+  allNotes?: ScoreNote[],
 ): SuggestedSection[] {
   const safeTotal = Math.max(1, totalMeasures);
 
@@ -139,11 +193,25 @@ export function buildSuggestedSections(
   for (let start = 1; start <= safeTotal; start += step) {
     const end = Math.min(safeTotal, start + step - 1);
     const range: MeasureRange = { startMeasure: start, endMeasure: end };
+    if (allNotes && allNotes.length > 0) {
+      if (extractSectionNotes(allNotes, range).length === 0) continue;
+    }
     result.push({
       id: formatSectionKey(range),
       label: start === end ? `Comp. ${start}` : `Comp. ${start}–${end}`,
       range,
     });
+  }
+
+  if (result.length === 0) {
+    const range: MeasureRange = { startMeasure: 1, endMeasure: safeTotal };
+    return [
+      {
+        id: formatSectionKey(range),
+        label: safeTotal === 1 ? 'Comp. 1' : `Inteira (1–${safeTotal})`,
+        range,
+      },
+    ];
   }
 
   return result;

@@ -4,6 +4,7 @@ import {
   buildSuggestedSections,
   createSectionPracticeState,
   extractSectionNotes,
+  findFirstNonEmptyRange,
   formatPassageLabel,
   getNextPassageRange,
   stepSectionPractice,
@@ -279,5 +280,24 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
       extraEndNotes: 10, // Clamps safely to end of song
     });
     expect(plusMany.map((n) => n.index)).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it('skips rest-only intro and interlude blocks automatically', () => {
+    // Intro measures 1..4 empty, notes in 5..6, interlude 7..10 empty, notes in 11..12
+    const allNotes = [
+      makeNote(0, 60, 5),
+      makeNote(1, 62, 6),
+      makeNote(2, 64, 11),
+      makeNote(3, 65, 12),
+    ];
+
+    const first = findFirstNonEmptyRange(allNotes, 12, 2, 1);
+    expect(first).toEqual({ startMeasure: 5, endMeasure: 6 });
+
+    const playableBlocks = buildSuggestedSections(12, 2, allNotes);
+    expect(playableBlocks.map((b) => b.id)).toEqual(['5-6', '11-12']);
+
+    const afterFirst = getNextPassageRange(first, 12, allNotes);
+    expect(afterFirst).toEqual({ startMeasure: 11, endMeasure: 12, extraEndNotes: 0 });
   });
 });

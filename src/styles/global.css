@@ -3319,5 +3319,27 @@ button {
   flex-shrink: 0;
 }
 
+/* Block Dropdown Navigator inside Trecho Settings Tab */
+.block-select-bar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.block-select-input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: #141a28;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+
 
 

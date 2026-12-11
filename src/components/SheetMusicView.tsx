@@ -136,10 +136,17 @@ export function SheetMusicView({
     }
   }, [activeLayoutNote?.x, playheadX, layout.totalWidth]);
 
-  // Project live pitch back onto written staff coordinates accounting for octave shift
+  // Anchor live pitch cursor directly to activeLayoutNote.y by exact semitone offset
+  // so accidentals (e.g. Bb, F#) are ALWAYS dead-center on the notehead at 0 deviation,
+  // strictly above when sharp (+), and strictly below when flat (−).
+  const PX_PER_SEMITONE = 8;
   const rawLiveCursorY =
     liveMidiFloat !== null
-      ? midiFloatToStaffY(liveMidiFloat - octaveShift * 12, layout.clef)
+      ? activeLayoutNote
+        ? activeLayoutNote.y -
+          (liveMidiFloat - octaveShift * 12 - activeLayoutNote.note.midi) *
+            PX_PER_SEMITONE
+        : midiFloatToStaffY(liveMidiFloat - octaveShift * 12, layout.clef)
       : null;
 
   const liveCursorY =
@@ -156,9 +163,10 @@ export function SheetMusicView({
           ? '#fb923c'
           : '#94a3b8';
 
+  // Match visual green corridor to the exact tolerance half-width in semitones (0.5 * margin%)
   const sweetBandHalfH = Math.max(
-    4,
-    Math.min(10, (errorMarginPercent / 100) * 8.5),
+    2.5,
+    (errorMarginPercent / 100) * 0.5 * PX_PER_SEMITONE,
   );
 
   const sectionNoteIndexSet = useMemo(() => {
