@@ -1541,6 +1541,7 @@ button {
 }
 
 .sheet-card {
+  position: relative;
   width: 100%;
   border-radius: 20px;
   background: linear-gradient(
@@ -1550,6 +1551,7 @@ button {
   );
   border: 1px solid var(--border-strong);
   overflow: hidden;
+  transition: border-color 220ms ease, box-shadow 220ms ease, background 220ms ease;
 }
 
 .sheet-scroll {
@@ -3883,6 +3885,73 @@ button {
   padding: 2px 7px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+/* Sheet Music Passage Completion Visual Celebration */
+@keyframes sheetCompletePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes sheetCompletePulse {
+  0% {
+    box-shadow:
+      0 0 0 1px rgba(52, 211, 153, 0.35),
+      0 0 32px rgba(52, 211, 153, 0.32);
+  }
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(52, 211, 153, 0.24),
+      0 0 18px rgba(52, 211, 153, 0.16);
+  }
+}
+
+.sheet-card.completed {
+  border-color: rgba(52, 211, 153, 0.72);
+  background: linear-gradient(
+    180deg,
+    rgba(52, 211, 153, 0.12) 0%,
+    rgba(52, 211, 153, 0.03) 100%
+  );
+  box-shadow:
+    0 0 0 1px rgba(52, 211, 153, 0.24),
+    0 0 18px rgba(52, 211, 153, 0.16);
+  animation: sheetCompletePulse 520ms ease-out;
+}
+
+.sheet-complete-pill {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(6, 78, 59, 0.92);
+  border: 1px solid rgba(52, 211, 153, 0.78);
+  color: #a7f3d0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  animation: sheetCompletePop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pitch-box.target-box.completed {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.62);
+}
+
+.pitch-box.target-box.completed .pitch-box-note {
+  color: #6ee7b7;
 }
 
 

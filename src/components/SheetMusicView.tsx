@@ -48,6 +48,10 @@ interface SheetMusicViewProps {
   showNoteLabels?: boolean;
   /** Highlights notes for interactive score editing instead of live practice. */
   editMode?: boolean;
+  /** True right after the last note of the passage is confirmed — clears active target spotlight and celebrates completion. */
+  passageCompleted?: boolean;
+  /** Optional pill label shown at the top of the sheet when passageCompleted is true. */
+  completedLabel?: string;
   onNoteClick?: (note: ScoreNote) => void;
   onMeasureClick?: (measureNumber: number) => void;
 }
@@ -79,9 +83,11 @@ function getNoteOpacity(
   inSection: boolean,
   status: NoteVisualStatus | undefined,
   editMode = false,
+  passageCompleted = false,
 ): number {
   if (editMode) return index === activeNoteIndex ? 1 : 0.72;
   if (!inSection) return 0.13;
+  if (passageCompleted) return 0.96;
   if (index === activeNoteIndex) return 1;
   if (index === activeNoteIndex + 1) return 0.56;
   if (status === 'hit' || status === 'partial' || status === 'miss') {
@@ -109,6 +115,8 @@ export function SheetMusicView({
   octaveShift = 0,
   showNoteLabels = true,
   editMode = false,
+  passageCompleted = false,
+  completedLabel = '✓ Trecho concluído!',
   onNoteClick,
   onMeasureClick,
 }: SheetMusicViewProps) {
@@ -116,7 +124,9 @@ export function SheetMusicView({
 
   const layout = useMemo(() => buildSheetLayout(song, track), [song, track]);
 
-  const activeLayoutNote = layout.notes[activeNoteIndex] ?? null;
+  const effectiveActiveIndex =
+    passageCompleted && !editMode ? -1 : activeNoteIndex;
+  const activeLayoutNote = layout.notes[effectiveActiveIndex] ?? null;
   const playheadX =
     playheadBeat !== null ? beatToSheetX(layout, playheadBeat) : null;
 
@@ -258,7 +268,14 @@ export function SheetMusicView({
   const ringCircumference = 2 * Math.PI * ringRadius;
 
   return (
-    <div className={`sheet-card ${editMode ? 'edit-mode' : ''}`}>
+    <div
+      className={`sheet-card ${editMode ? 'edit-mode' : ''} ${passageCompleted && !editMode ? 'completed' : ''}`}
+    >
+      {passageCompleted && !editMode && (
+        <div className="sheet-complete-pill" role="status" aria-live="polite">
+          {completedLabel}
+        </div>
+      )}
       <div className="sheet-scroll" ref={scrollRef}>
         <svg
           className="sheet-svg"
@@ -292,10 +309,18 @@ export function SheetMusicView({
                 width={sectionHighlight.width}
                 height={layout.height - 46}
                 rx={10}
-                fill="rgba(56, 189, 248, 0.06)"
-                stroke="rgba(56, 189, 248, 0.28)"
-                strokeWidth={1}
-                strokeDasharray="4 4"
+                fill={
+                  passageCompleted
+                    ? 'rgba(52, 211, 153, 0.11)'
+                    : 'rgba(56, 189, 248, 0.06)'
+                }
+                stroke={
+                  passageCompleted
+                    ? 'rgba(52, 211, 153, 0.72)'
+                    : 'rgba(56, 189, 248, 0.28)'
+                }
+                strokeWidth={passageCompleted ? 1.8 : 1}
+                strokeDasharray={passageCompleted ? undefined : '4 4'}
               />
             </g>
           )}
@@ -312,7 +337,7 @@ export function SheetMusicView({
                 fill={
                   editMode
                     ? 'rgba(251, 191, 36, 0.11)'
-                    : noteStatuses[activeNoteIndex] === 'active-error'
+                    : noteStatuses[effectiveActiveIndex] === 'active-error'
                       ? 'rgba(251, 113, 133, 0.09)'
                       : 'rgba(52, 211, 153, 0.08)'
                 }
@@ -521,15 +546,16 @@ export function SheetMusicView({
             const { note, x, y, stemDirection, ledgerLinesY, accidental } = item;
             const inSection =
               editMode || !sectionNoteIndexSet || sectionNoteIndexSet.has(note.index);
-            const isTarget = note.index === activeNoteIndex && inSection;
+            const isTarget = note.index === effectiveActiveIndex && inSection;
             const status = noteStatuses[note.index];
             const badge = noteBadges[note.index];
             const opacity = getNoteOpacity(
               note.index,
-              activeNoteIndex,
+              effectiveActiveIndex,
               inSection,
               status,
               editMode,
+              passageCompleted,
             );
             const color = getNoteColor(isTarget, status, editMode);
             const isHollow =
@@ -771,8 +797,8 @@ export function SheetMusicView({
                   </text>
                 )}
 
-                {/* Rhythm micro-badge (cedo / tarde / curta) */}
-                {badge && !isTarget && (
+                {/* Rhythm micro-badge (cedo / tarde / curta) or completion checkmark */}
+                {badge && !isTarget ? (
                   <text
                     x={x}
                     y={STAFF_TOP_Y - 14}
@@ -783,6 +809,32 @@ export function SheetMusicView({
                   >
                     {badge}
                   </text>
+                ) : (
+                  passageCompleted &&
+                  !editMode &&
+                  inSection &&
+                  status === 'hit' && (
+                    <g transform={`translate(${x}, ${STAFF_TOP_Y - 17})`}>
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={8}
+                        fill="rgba(52, 211, 153, 0.22)"
+                        stroke="rgba(52, 211, 153, 0.72)"
+                        strokeWidth={1.1}
+                      />
+                      <text
+                        x={0}
+                        y={3.5}
+                        fontSize={10}
+                        fontWeight={900}
+                        fill="#6ee7b7"
+                        textAnchor="middle"
+                      >
+                        ✓
+                      </text>
+                    </g>
+                  )
                 )}
               </g>
             );
@@ -809,6 +861,7 @@ export function SheetMusicView({
 
           {/* Live Detected Pitch Overlay Cursor + Distance Connector + Sung Note Pill */}
           {!editMode &&
+            !passageCompleted &&
             liveCursorY !== null &&
             (playheadX !== null || activeLayoutNote) &&
             (() => {

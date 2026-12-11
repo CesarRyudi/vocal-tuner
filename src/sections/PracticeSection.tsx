@@ -1600,6 +1600,35 @@ export function PracticeSection({
   const isBlockFinished =
     isStage1Completed || isStage2Passed || isListenRepeatCompleted;
 
+  const isSheetCompleted =
+    !editMode &&
+    ((mode === 'note-by-note' &&
+      nbnState.completed &&
+      nbnState.notes.length > 0) ||
+      (mode === 'section' &&
+        secState.passed &&
+        secState.sectionNotes.length > 0) ||
+      (mode === 'listen-repeat' &&
+        (lrPhase === 'completed' ||
+          (lrPhase === 'singing' && nbnState.completed)) &&
+        nbnState.notes.length > 0) ||
+      (mode === 'rhythm' && rhythmState.phase === 'finished'));
+
+  const sheetCompletedLabel =
+    mode === 'rhythm'
+      ? '✓ Validação concluída!'
+      : mode === 'section'
+        ? autoLoop
+          ? '✓ Sequência limpa · Repetindo...'
+          : '✓ Sequência limpa!'
+        : mode === 'listen-repeat'
+          ? autoLoop
+            ? '✓ Muito bem · Ouvindo de novo...'
+            : '✓ Trecho repetido!'
+          : autoLoop
+            ? '✓ Concluído · Repetindo...'
+            : '✓ Trecho concluído!';
+
   const safeEditIndex =
     track.notes.length === 0
       ? -1
@@ -3099,6 +3128,8 @@ export function PracticeSection({
           octaveShift={octaveShift}
           showNoteLabels={editMode ? true : showNoteLabels}
           editMode={editMode}
+          passageCompleted={isSheetCompleted}
+          completedLabel={sheetCompletedLabel}
           onNoteClick={handleNoteClick}
           onMeasureClick={!editMode && !isRhythmActive ? handleMeasureClick : undefined}
         />
@@ -3666,21 +3697,29 @@ export function PracticeSection({
 
             {/* Side-by-Side Target vs. You Pitch Readout */}
             <div className="pitch-compare-grid">
-              <div className="pitch-box target-box">
+              <div
+                className={`pitch-box target-box ${isSheetCompleted ? 'completed' : ''}`}
+              >
                 <span className="pitch-box-label">
-                  {mode === 'listen-repeat' && lrPhase === 'listening'
-                    ? 'Tocando Agora'
-                    : 'Nota Alvo'}
+                  {isSheetCompleted
+                    ? 'Concluído'
+                    : mode === 'listen-repeat' && lrPhase === 'listening'
+                      ? 'Tocando Agora'
+                      : 'Nota Alvo'}
                 </span>
                 <strong className="pitch-box-note">
-                  {currentNoteLabel || '—'}
+                  {isSheetCompleted ? '✓' : currentNoteLabel || '—'}
                 </strong>
                 <span className="pitch-box-sub">
-                  {activeScoreNote?.lyric
-                    ? `"${activeScoreNote.lyric}"`
-                    : isNoteScope
-                      ? 'Toque numa nota p/ mover'
-                      : 'Toque na nota p/ ouvir'}
+                  {isSheetCompleted
+                    ? mode === 'listen-repeat'
+                      ? 'Ouvindo novamente...'
+                      : 'Voltando ao início...'
+                    : activeScoreNote?.lyric
+                      ? `"${activeScoreNote.lyric}"`
+                      : isNoteScope
+                        ? 'Toque numa nota p/ mover'
+                        : 'Toque na nota p/ ouvir'}
                 </span>
               </div>
 
