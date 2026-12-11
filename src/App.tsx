@@ -203,6 +203,14 @@ export function App() {
     },
     [],
   );
+
+  const handleUpdateSong = useCallback((updatedSong: Song) => {
+    setRepertoire((prev) => ({
+      ...prev,
+      songs: prev.songs.map((s) => (s.id === updatedSong.id ? updatedSong : s)),
+    }));
+  }, []);
+
   const handleRegisterFrameListener = useCallback(
     (fn: ((frame: AudioFrame) => void) | null) => {
       frameListenerRef.current = fn;
@@ -332,6 +340,7 @@ export function App() {
             onRegisterFrameListener={handleRegisterFrameListener}
             onUpdateProgress={handleUpdateProgress}
             onUpdateTranspose={handleUpdateTranspose}
+            onUpdateSong={handleUpdateSong}
             onGoToRepertoire={() => navigate('repertoire')}
           />
         )}

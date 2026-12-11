@@ -86,4 +86,5 @@ export interface Song {
   createdAt: number;
   progress?: SongProgress;
   transpose?: SongTransposition;
+  isEdited?: boolean;
 }

@@ -44,6 +44,8 @@ interface SheetMusicViewProps {
   /** Octave transposition applied to user voice/instrument (-2..+2). */
   octaveShift?: number;
   showNoteLabels?: boolean;
+  /** Highlights notes for interactive score editing instead of live practice. */
+  editMode?: boolean;
   onNoteClick?: (note: ScoreNote) => void;
   onMeasureClick?: (measureNumber: number) => void;
 }
@@ -55,11 +57,14 @@ const STAFF_LINE_Y = [0, 1, 2, 3, 4].map(
 function getNoteColor(
   isTarget: boolean,
   status: NoteVisualStatus | undefined,
+  editMode = false,
 ): string {
   if (isTarget) {
+    if (editMode) return '#fbbf24';
     if (status === 'active-error') return '#fb7185';
     return '#34d399';
   }
+  if (editMode) return '#e2e8f0';
   if (status === 'hit') return '#34d399';
   if (status === 'partial') return '#fbbf24';
   if (status === 'miss') return '#fb7185';
@@ -71,7 +76,9 @@ function getNoteOpacity(
   activeNoteIndex: number,
   inSection: boolean,
   status: NoteVisualStatus | undefined,
+  editMode = false,
 ): number {
+  if (editMode) return index === activeNoteIndex ? 1 : 0.72;
   if (!inSection) return 0.13;
   if (index === activeNoteIndex) return 1;
   if (index === activeNoteIndex + 1) return 0.56;
@@ -98,6 +105,7 @@ export function SheetMusicView({
   playheadBeat = null,
   octaveShift = 0,
   showNoteLabels = true,
+  editMode = false,
   onNoteClick,
   onMeasureClick,
 }: SheetMusicViewProps) {
@@ -220,7 +228,7 @@ export function SheetMusicView({
   const ringCircumference = 2 * Math.PI * ringRadius;
 
   return (
-    <div className="sheet-card">
+    <div className={`sheet-card ${editMode ? 'edit-mode' : ''}`}>
       <div className="sheet-scroll" ref={scrollRef}>
         <svg
           className="sheet-svg"
@@ -239,10 +247,14 @@ export function SheetMusicView({
               <stop offset="0%" stopColor="rgba(251, 113, 133, 0.42)" />
               <stop offset="100%" stopColor="rgba(251, 113, 133, 0)" />
             </radialGradient>
+            <radialGradient id="editNoteHalo" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="rgba(251, 191, 36, 0.42)" />
+              <stop offset="100%" stopColor="rgba(251, 191, 36, 0)" />
+            </radialGradient>
           </defs>
 
-          {/* Active passage region backdrop (Mode 2) */}
-          {sectionHighlight && (
+          {/* Active passage region backdrop */}
+          {sectionHighlight && !editMode && (
             <g className="sheet-section-highlight">
               <rect
                 x={sectionHighlight.x}
@@ -268,22 +280,26 @@ export function SheetMusicView({
                 height={layout.height - 52}
                 rx={12}
                 fill={
-                  noteStatuses[activeNoteIndex] === 'active-error'
-                    ? 'rgba(251, 113, 133, 0.09)'
-                    : 'rgba(52, 211, 153, 0.08)'
+                  editMode
+                    ? 'rgba(251, 191, 36, 0.11)'
+                    : noteStatuses[activeNoteIndex] === 'active-error'
+                      ? 'rgba(251, 113, 133, 0.09)'
+                      : 'rgba(52, 211, 153, 0.08)'
                 }
               />
-              <rect
-                x={activeLayoutNote.x - 24}
-                y={activeLayoutNote.y - sweetBandHalfH}
-                width={48}
-                height={sweetBandHalfH * 2}
-                rx={4}
-                fill="rgba(52, 211, 153, 0.16)"
-                stroke="rgba(52, 211, 153, 0.34)"
-                strokeWidth={0.8}
-                strokeDasharray="2 2"
-              />
+              {!editMode && (
+                <rect
+                  x={activeLayoutNote.x - 24}
+                  y={activeLayoutNote.y - sweetBandHalfH}
+                  width={48}
+                  height={sweetBandHalfH * 2}
+                  rx={4}
+                  fill="rgba(52, 211, 153, 0.16)"
+                  stroke="rgba(52, 211, 153, 0.34)"
+                  strokeWidth={0.8}
+                  strokeDasharray="2 2"
+                />
+              )}
             </g>
           )}
 
@@ -474,7 +490,7 @@ export function SheetMusicView({
           {layout.notes.map((item) => {
             const { note, x, y, stemDirection, ledgerLinesY, accidental } = item;
             const inSection =
-              !sectionNoteIndexSet || sectionNoteIndexSet.has(note.index);
+              editMode || !sectionNoteIndexSet || sectionNoteIndexSet.has(note.index);
             const isTarget = note.index === activeNoteIndex && inSection;
             const status = noteStatuses[note.index];
             const badge = noteBadges[note.index];
@@ -483,8 +499,9 @@ export function SheetMusicView({
               activeNoteIndex,
               inSection,
               status,
+              editMode,
             );
-            const color = getNoteColor(isTarget, status);
+            const color = getNoteColor(isTarget, status, editMode);
             const isHollow =
               note.durationType === 'whole' || note.durationType === 'half';
             const hasStem = note.durationType !== 'whole';
@@ -508,6 +525,17 @@ export function SheetMusicView({
                 style={{ opacity, cursor: onNoteClick ? 'pointer' : 'default' }}
                 onClick={() => onNoteClick?.(note)}
               >
+                {/* Generous invisible tap target in edit mode for effortless mobile selection */}
+                {editMode && (
+                  <rect
+                    x={x - 18}
+                    y={32}
+                    width={36}
+                    height={layout.height - 54}
+                    fill="transparent"
+                  />
+                )}
+
                 {/* Target Halo + Hold Progress Ring */}
                 {isTarget && (
                   <>
@@ -516,9 +544,11 @@ export function SheetMusicView({
                       cy={y}
                       r={24}
                       fill={
-                        status === 'active-error'
-                          ? 'url(#errorNoteHalo)'
-                          : 'url(#targetNoteHalo)'
+                        editMode
+                          ? 'url(#editNoteHalo)'
+                          : status === 'active-error'
+                            ? 'url(#errorNoteHalo)'
+                            : 'url(#targetNoteHalo)'
                       }
                     />
                     <circle
@@ -527,13 +557,16 @@ export function SheetMusicView({
                       r={ringRadius}
                       fill="none"
                       stroke={
-                        status === 'active-error'
-                          ? 'rgba(251, 113, 133, 0.45)'
-                          : 'rgba(52, 211, 153, 0.28)'
+                        editMode
+                          ? 'rgba(251, 191, 36, 0.72)'
+                          : status === 'active-error'
+                            ? 'rgba(251, 113, 133, 0.45)'
+                            : 'rgba(52, 211, 153, 0.28)'
                       }
                       strokeWidth={2}
+                      strokeDasharray={editMode ? '4 3' : undefined}
                     />
-                    {clampedHold > 0.02 && (
+                    {!editMode && clampedHold > 0.02 && (
                       <circle
                         cx={x}
                         cy={y}
@@ -557,14 +590,18 @@ export function SheetMusicView({
                         height={19}
                         rx={9.5}
                         fill={
-                          status === 'active-error'
-                            ? 'rgba(251, 113, 133, 0.22)'
-                            : 'rgba(52, 211, 153, 0.22)'
+                          editMode
+                            ? 'rgba(251, 191, 36, 0.22)'
+                            : status === 'active-error'
+                              ? 'rgba(251, 113, 133, 0.22)'
+                              : 'rgba(52, 211, 153, 0.22)'
                         }
                         stroke={
-                          status === 'active-error'
-                            ? 'rgba(251, 113, 133, 0.65)'
-                            : 'rgba(52, 211, 153, 0.65)'
+                          editMode
+                            ? 'rgba(251, 191, 36, 0.72)'
+                            : status === 'active-error'
+                              ? 'rgba(251, 113, 133, 0.65)'
+                              : 'rgba(52, 211, 153, 0.65)'
                         }
                         strokeWidth={1}
                       />
@@ -574,7 +611,13 @@ export function SheetMusicView({
                         fontSize={10.5}
                         fontWeight={800}
                         fontFamily="var(--font-mono)"
-                        fill={status === 'active-error' ? '#fda4af' : '#6ee7b7'}
+                        fill={
+                          editMode
+                            ? '#fde68a'
+                            : status === 'active-error'
+                              ? '#fda4af'
+                              : '#6ee7b7'
+                        }
                         textAnchor="middle"
                       >
                         {noteLabel}
@@ -735,7 +778,8 @@ export function SheetMusicView({
           )}
 
           {/* Live Detected Pitch Overlay Cursor + Distance Connector + Sung Note Pill */}
-          {liveCursorY !== null &&
+          {!editMode &&
+            liveCursorY !== null &&
             (playheadX !== null || activeLayoutNote) &&
             (() => {
               const cursorX = playheadX ?? activeLayoutNote!.x;

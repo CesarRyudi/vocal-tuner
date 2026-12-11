@@ -24,12 +24,23 @@ import {
   getActiveTrack,
 } from '../music/musicTheory';
 import {
+  deleteNote,
+  insertNoteAfter,
+  MAX_EDIT_BPM,
+  MIN_EDIT_BPM,
+  setNoteDuration,
+  setNoteLyric,
+  shiftNotePitch,
+  updateSongMetadata,
+} from '../music/scoreEditor';
+import {
   DEFAULT_TRANSPOSITION,
   formatSemitoneShift,
   normalizeTransposition,
   transposeSongKey,
 } from '../music/transpose';
 import type {
+  NoteDurationType,
   ScoreNote,
   Song,
   SongProgress,
@@ -90,6 +101,7 @@ interface PracticeSectionProps {
   onRegisterFrameListener: (fn: ((frame: AudioFrame) => void) | null) => void;
   onUpdateProgress: (songId: string, patch: Partial<SongProgress>) => void;
   onUpdateTranspose: (songId: string, transpose: SongTransposition) => void;
+  onUpdateSong: (updatedSong: Song) => void;
   onGoToRepertoire: () => void;
 }
 
@@ -110,6 +122,18 @@ const OCTAVE_OPTIONS: ReadonlyArray<{
   { value: 0, label: 'Original' },
   { value: 1, label: '+1 8ª', hint: 'Aguda' },
   { value: 2, label: '+2 8ª' },
+];
+const DURATION_OPTIONS: ReadonlyArray<{
+  type: NoteDurationType;
+  symbol: string;
+  short: string;
+  title: string;
+}> = [
+  { type: 'whole', symbol: '𝅝', short: '4t', title: 'Semibreve (4 tempos)' },
+  { type: 'half', symbol: '𝅗𝅥', short: '2t', title: 'Mínima (2 tempos)' },
+  { type: 'quarter', symbol: '♩', short: '1t', title: 'Semínima (1 tempo)' },
+  { type: 'eighth', symbol: '♪', short: '½', title: 'Colcheia (½ tempo)' },
+  { type: 'sixteenth', symbol: '♬', short: '¼', title: 'Semicolcheia (¼ tempo)' },
 ];
 
 function defaultChunkSizeForSong(totalMeasures: number): ChunkSizeOption {
@@ -136,6 +160,7 @@ export function PracticeSection({
   onRegisterFrameListener,
   onUpdateProgress,
   onUpdateTranspose,
+  onUpdateSong,
   onGoToRepertoire,
 }: PracticeSectionProps) {
   const rawTrack = getActiveTrack(song);
@@ -158,6 +183,17 @@ export function PracticeSection({
   const [settingsTab, setSettingsTab] = useState<'passage' | 'transpose' | 'rigor'>('passage');
   const [showNoteLabels, setShowNoteLabels] = useState(true);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+
+  // Interactive Score Edit Mode state
+  const [editMode, setEditMode] = useState(false);
+  const [editNoteIndex, setEditNoteIndex] = useState(0);
+  const [undoStack, setUndoStack] = useState<Song[]>([]);
+  const [songMetaModalOpen, setSongMetaModalOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(song.title);
+  const [draftBpm, setDraftBpm] = useState(song.bpm);
+  const editModeRef = useRef(editMode);
+  editModeRef.current = editMode;
+  const lastEditKindRef = useRef<string | null>(null);
 
   // Unified Passage & Chunk-Size State (shared across ALL 3 modes: Stage 1, Stage 2, and Stage 3)
   const [chunkSize, setChunkSize] = useState<ChunkSizeOption>(() =>
@@ -270,16 +306,17 @@ export function PracticeSection({
 
   // Close any open modal on Escape
   useEffect(() => {
-    if (!modeMenuOpen && !settingsMenuOpen) return;
+    if (!modeMenuOpen && !settingsMenuOpen && !songMetaModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setModeMenuOpen(false);
         setSettingsMenuOpen(false);
+        setSongMetaModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modeMenuOpen, settingsMenuOpen]);
+  }, [modeMenuOpen, settingsMenuOpen, songMetaModalOpen]);
 
   const stopRhythmLoop = useCallback(() => {
     if (rhythmRafRef.current !== null) {
@@ -308,6 +345,11 @@ export function PracticeSection({
 
     sharedSynth.stopAll();
     setIsPlayingPreview(false);
+    setEditMode(false);
+    setEditNoteIndex(0);
+    setUndoStack([]);
+    setSongMetaModalOpen(false);
+    lastEditKindRef.current = null;
 
     const nextChunk = defaultChunkSizeForSong(song.totalMeasures);
     setChunkSize(nextChunk);
@@ -545,6 +587,7 @@ export function PracticeSection({
     if (mode === 'note-by-note') {
       onRegisterFrameListener((frame) => {
         if (
+          editModeRef.current ||
           isPreviewRef.current ||
           frame.timestampMs < muteEvalUntilRef.current
         ) {
@@ -575,6 +618,7 @@ export function PracticeSection({
     if (mode === 'section') {
       onRegisterFrameListener((frame) => {
         if (
+          editModeRef.current ||
           isPreviewRef.current ||
           frame.timestampMs < muteEvalUntilRef.current
         ) {
@@ -606,6 +650,7 @@ export function PracticeSection({
 
     if (mode === 'rhythm') {
       onRegisterFrameListener((frame) => {
+        if (editModeRef.current) return;
         const cur = rhythmStateRef.current;
         if (cur.phase !== 'count-in' && cur.phase !== 'running') return;
 
@@ -1003,9 +1048,185 @@ export function PracticeSection({
     mode === 'section' && secState.passed && secState.sectionNotes.length > 0;
   const isBlockFinished = isStage1Completed || isStage2Passed;
 
+  const safeEditIndex =
+    track.notes.length === 0
+      ? -1
+      : Math.max(0, Math.min(track.notes.length - 1, editNoteIndex));
+  const selectedEditNote =
+    safeEditIndex >= 0 ? track.notes[safeEditIndex] : undefined;
+  const selectedEditLabel = selectedEditNote
+    ? formatNoteSpelling(
+        selectedEditNote.step,
+        selectedEditNote.alter,
+        selectedEditNote.octave + octaveShift,
+        notation,
+      )
+    : '—';
+
+  const commitSongEdit = useCallback(
+    (nextSong: Song, editKind: string) => {
+      if (nextSong === song) return;
+      if (lastEditKindRef.current !== editKind) {
+        setUndoStack((prev) => [...prev.slice(-29), song]);
+        lastEditKindRef.current = editKind;
+      }
+      onUpdateSong(nextSong);
+    },
+    [song, onUpdateSong],
+  );
+
+  const handleEnterEditMode = () => {
+    if (isRhythmActive) return;
+    sharedSynth.stopAll();
+    setIsPlayingPreview(false);
+    setModeMenuOpen(false);
+    setSettingsMenuOpen(false);
+    const startIdx = activeScoreNote ? activeScoreNote.index : 0;
+    setEditNoteIndex(
+      track.notes.length === 0
+        ? -1
+        : Math.max(0, Math.min(track.notes.length - 1, startIdx)),
+    );
+    lastEditKindRef.current = null;
+    setEditMode(true);
+  };
+
+  const handleExitEditMode = () => {
+    sharedSynth.stopAll();
+    setIsPlayingPreview(false);
+    setSongMetaModalOpen(false);
+    setEditMode(false);
+    lastEditKindRef.current = null;
+    applySectionRange(sectionRange);
+  };
+
+  const handleUndoEdit = () => {
+    if (undoStack.length === 0) return;
+    sharedSynth.stopAll();
+    setIsPlayingPreview(false);
+    const prevSong = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    lastEditKindRef.current = null;
+    onUpdateSong(prevSong);
+    const prevTrack = getActiveTrack(prevSong);
+    setEditNoteIndex((cur) =>
+      prevTrack.notes.length === 0
+        ? -1
+        : Math.max(0, Math.min(prevTrack.notes.length - 1, cur)),
+    );
+  };
+
+  const handleEditPitch = (deltaSemitones: number) => {
+    if (safeEditIndex < 0) return;
+    const nextSong = shiftNotePitch(song, rawTrack.id, safeEditIndex, deltaSemitones);
+    if (nextSong === song) return;
+    commitSongEdit(nextSong, `pitch-${Date.now()}`);
+    const nextRawTrack = getActiveTrack(nextSong);
+    const updatedNote = nextRawTrack.notes[safeEditIndex];
+    if (updatedNote) {
+      playReferenceNote(updatedNote.midi + semitoneShift + octaveShift * 12);
+    }
+  };
+
+  const handleEditDuration = (durationType: NoteDurationType, dotted: boolean) => {
+    if (safeEditIndex < 0) return;
+    const nextSong = setNoteDuration(
+      song,
+      rawTrack.id,
+      safeEditIndex,
+      durationType,
+      dotted,
+    );
+    commitSongEdit(nextSong, `dur-${Date.now()}`);
+  };
+
+  const handleEditLyric = (nextLyric: string) => {
+    if (safeEditIndex < 0) return;
+    const nextSong = setNoteLyric(song, rawTrack.id, safeEditIndex, nextLyric);
+    commitSongEdit(nextSong, `lyric-${safeEditIndex}`);
+  };
+
+  const handleInsertNote = () => {
+    const { song: nextSong, insertedIndex } = insertNoteAfter(
+      song,
+      rawTrack.id,
+      safeEditIndex,
+    );
+    commitSongEdit(nextSong, `insert-${Date.now()}`);
+    if (insertedIndex >= 0) {
+      setEditNoteIndex(insertedIndex);
+      const nextRawTrack = getActiveTrack(nextSong);
+      const inserted = nextRawTrack.notes[insertedIndex];
+      if (inserted) {
+        playReferenceNote(inserted.midi + semitoneShift + octaveShift * 12);
+      }
+    }
+  };
+
+  const handleDeleteNote = (deleteMode: 'rest' | 'ripple') => {
+    if (safeEditIndex < 0) return;
+    const { song: nextSong, nextSelectedIndex } = deleteNote(
+      song,
+      rawTrack.id,
+      safeEditIndex,
+      deleteMode,
+    );
+    commitSongEdit(nextSong, `del-${Date.now()}`);
+    setEditNoteIndex(nextSelectedIndex);
+  };
+
+  const handleOpenSongMeta = () => {
+    setDraftTitle(song.title);
+    setDraftBpm(song.bpm);
+    setSongMetaModalOpen(true);
+  };
+
+  const handleSaveSongMeta = () => {
+    const nextSong = updateSongMetadata(song, {
+      title: draftTitle,
+      bpm: draftBpm,
+    });
+    commitSongEdit(nextSong, `meta-${Date.now()}`);
+    setSongMetaModalOpen(false);
+  };
+
+  const handleToggleEditPreview = () => {
+    if (isPlayingPreview) {
+      sharedSynth.stopAll();
+      setIsPlayingPreview(false);
+      return;
+    }
+    if (track.notes.length === 0) return;
+    const startIdx = Math.max(0, safeEditIndex);
+    const slice = track.notes.slice(startIdx, startIdx + 24);
+    const secPerBeat = 60 / Math.max(30, song.bpm);
+    const seq = slice.map((n) => ({
+      index: n.index,
+      midi: n.midi + octaveShift * 12,
+      startSec: n.startBeat * secPerBeat,
+      durationSec: n.durationBeats * secPerBeat,
+    }));
+
+    setIsPlayingPreview(true);
+    sharedSynth.playSequence(seq, {
+      a4Hz,
+      onNoteStart: (idx) => setEditNoteIndex(idx),
+      onComplete: () => {
+        setIsPlayingPreview(false);
+        setEditNoteIndex(startIdx);
+      },
+    });
+  };
+
   const handleNoteClick = (note: ScoreNote) => {
     if (isRhythmActive) return;
     playReferenceNote(note.midi + octaveShift * 12);
+    if (editMode) {
+      sharedSynth.stopAll();
+      setIsPlayingPreview(false);
+      setEditNoteIndex(note.index);
+      return;
+    }
     if (mode === 'note-by-note') {
       const jumped = jumpNoteByGlobalIndex(nbnStateRef.current, note.index);
       nbnStateRef.current = jumped;
@@ -1014,7 +1235,7 @@ export function PracticeSection({
   };
 
   const handleMeasureClick = (measureNum: number) => {
-    if (isRhythmActive) return;
+    if (isRhythmActive || editMode) return;
     if (measureNum < sectionRange.startMeasure) {
       applySectionRange(
         {
@@ -1091,46 +1312,211 @@ export function PracticeSection({
 
   return (
     <div className="practice-view compact-fit">
-      {/* Single-Row Top Bar: Home (Repertório) + Mode Menu + Unified Settings Menu */}
-      <div className="practice-topbar">
-        <button
-          type="button"
-          className="topbar-home-btn"
-          onClick={onGoToRepertoire}
-          title="Voltar ao Repertório"
-          aria-label="Voltar ao Repertório"
-        >
-          <span aria-hidden="true">⌂</span>
-          <span>Repertório</span>
-        </button>
+      {/* Single-Row Top Bar (Practice Mode vs. Score Edit Mode) */}
+      {editMode ? (
+        <div className="practice-topbar edit-topbar">
+          <button
+            type="button"
+            className="topbar-done-btn"
+            onClick={handleExitEditMode}
+          >
+            ✓ Concluir
+          </button>
 
-        <button
-          type="button"
-          className="topbar-mode-btn"
-          aria-haspopup="dialog"
-          aria-expanded={modeMenuOpen}
-          disabled={isRhythmActive}
-          onClick={() => setModeMenuOpen(true)}
-          title="Escolher modo de treino"
-        >
-          <span className="topbar-mode-label">{currentModeInfo.shortLabel}</span>
-          <span className="topbar-caret" aria-hidden="true">▾</span>
-        </button>
+          <button
+            type="button"
+            className="topbar-song-meta-btn"
+            onClick={handleOpenSongMeta}
+            title="Editar título e BPM da música"
+          >
+            <span className="topbar-mode-label">
+              {song.title} · {song.bpm} BPM
+            </span>
+            <span className="topbar-caret" aria-hidden="true">✎</span>
+          </button>
 
-        <button
-          type="button"
-          className={`topbar-settings-btn ${isTransposed || anyOctave || !isWholeSongRange ? 'has-config' : ''}`}
-          aria-haspopup="dialog"
-          aria-expanded={settingsMenuOpen}
-          disabled={isRhythmActive}
-          onClick={() => setSettingsMenuOpen(true)}
-          title="Abrir configurações do treino (Trecho, Oitava, Tom, Rigor)"
-          aria-label="Configurações do treino"
+          <button
+            type="button"
+            className="topbar-undo-btn"
+            disabled={undoStack.length === 0}
+            onClick={handleUndoEdit}
+            title="Desfazer última alteração"
+            aria-label="Desfazer última alteração"
+          >
+            ↺{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
+          </button>
+        </div>
+      ) : (
+        <div className="practice-topbar with-edit">
+          <button
+            type="button"
+            className="topbar-home-btn"
+            onClick={onGoToRepertoire}
+            title="Voltar ao Repertório"
+            aria-label="Voltar ao Repertório"
+          >
+            <span aria-hidden="true">⌂</span>
+            <span className="topbar-home-label">Repertório</span>
+          </button>
+
+          <button
+            type="button"
+            className="topbar-mode-btn"
+            aria-haspopup="dialog"
+            aria-expanded={modeMenuOpen}
+            disabled={isRhythmActive}
+            onClick={() => setModeMenuOpen(true)}
+            title="Escolher modo de treino"
+          >
+            <span className="topbar-mode-label">{currentModeInfo.shortLabel}</span>
+            <span className="topbar-caret" aria-hidden="true">▾</span>
+          </button>
+
+          <button
+            type="button"
+            className="topbar-edit-btn"
+            disabled={isRhythmActive}
+            onClick={handleEnterEditMode}
+            title="Editar notas, durações, letras e BPM da partitura"
+            aria-label="Editar partitura"
+          >
+            <span aria-hidden="true">✎</span>
+          </button>
+
+          <button
+            type="button"
+            className={`topbar-settings-btn ${isTransposed || anyOctave || !isWholeSongRange ? 'has-config' : ''}`}
+            aria-haspopup="dialog"
+            aria-expanded={settingsMenuOpen}
+            disabled={isRhythmActive}
+            onClick={() => setSettingsMenuOpen(true)}
+            title="Abrir configurações do treino (Trecho, Oitava, Tom, Rigor)"
+            aria-label="Configurações do treino"
+          >
+            <span aria-hidden="true">⚙</span>
+            <span>Ajustes</span>
+          </button>
+        </div>
+      )}
+
+      {/* MODAL: Song Metadata Editor (Title & BPM inside Edit Mode) */}
+      {songMetaModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSongMetaModalOpen(false);
+          }}
         >
-          <span aria-hidden="true">⚙</span>
-          <span>Ajustes</span>
-        </button>
-      </div>
+          <div
+            className="transpose-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Editar informações da música"
+          >
+            <div className="modal-header">
+              <div>
+                <h3>Informações da Música</h3>
+                <p>Alterações salvas automaticamente no dispositivo.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSongMetaModalOpen(false)}
+                aria-label="Fechar"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-section">
+              <label className="modal-range-field">
+                <span>Título</span>
+                <input
+                  type="text"
+                  className="editor-text-input"
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder="Nome da música"
+                />
+              </label>
+            </div>
+
+            <div className="modal-section">
+              <div className="modal-section-head">
+                <span>Andamento (BPM)</span>
+                <span className="modal-key-tag">{draftBpm} BPM</span>
+              </div>
+              <div className="tone-modal-bar">
+                <button
+                  type="button"
+                  className="tone-step-btn"
+                  onClick={() =>
+                    setDraftBpm((v) => Math.max(MIN_EDIT_BPM, v - 5))
+                  }
+                >
+                  −5
+                </button>
+                <button
+                  type="button"
+                  className="tone-step-btn half"
+                  onClick={() =>
+                    setDraftBpm((v) => Math.max(MIN_EDIT_BPM, v - 1))
+                  }
+                >
+                  −1
+                </button>
+                <input
+                  type="number"
+                  className="editor-bpm-input"
+                  min={MIN_EDIT_BPM}
+                  max={MAX_EDIT_BPM}
+                  value={draftBpm}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n)) setDraftBpm(n);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="tone-step-btn half"
+                  onClick={() =>
+                    setDraftBpm((v) => Math.min(MAX_EDIT_BPM, v + 1))
+                  }
+                >
+                  +1
+                </button>
+                <button
+                  type="button"
+                  className="tone-step-btn"
+                  onClick={() =>
+                    setDraftBpm((v) => Math.min(MAX_EDIT_BPM, v + 5))
+                  }
+                >
+                  +5
+                </button>
+              </div>
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setSongMetaModalOpen(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-primary modal-done-btn"
+                onClick={handleSaveSongMeta}
+              >
+                Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: Extensible Practice Modes Menu */}
       {modeMenuOpen && (
@@ -1794,35 +2180,39 @@ export function PracticeSection({
           song={displaySong}
           track={track}
           notation={notation}
-          activeNoteIndex={sheetActiveNoteIndex}
-          noteStatuses={sheetNoteStatuses}
-          noteBadges={sheetNoteBadges}
-          sectionRange={!isWholeSongRange ? sectionRange : null}
+          activeNoteIndex={editMode ? safeEditIndex : sheetActiveNoteIndex}
+          noteStatuses={editMode ? {} : sheetNoteStatuses}
+          noteBadges={editMode ? undefined : sheetNoteBadges}
+          sectionRange={!editMode && !isWholeSongRange ? sectionRange : null}
           liveMidiFloat={
-            anyOctave && liveMidiFloat !== null && activeMatch && activeScoreNote
-              ? activeScoreNote.midi +
-                octaveShift * 12 +
-                activeMatch.semitonesOff
-              : liveMidiFloat
+            editMode
+              ? null
+              : anyOctave && liveMidiFloat !== null && activeMatch && activeScoreNote
+                ? activeScoreNote.midi +
+                  octaveShift * 12 +
+                  activeMatch.semitonesOff
+                : liveMidiFloat
           }
-          liveDirection={activeDirection}
-          liveNoteLabel={liveNoteLabel}
-          liveDeviationPercent={rawDevPct}
+          liveDirection={editMode ? 'idle' : activeDirection}
+          liveNoteLabel={editMode ? null : liveNoteLabel}
+          liveDeviationPercent={editMode ? null : rawDevPct}
           errorMarginPercent={errorMarginPercent}
-          holdProgress={sheetHoldProgress}
+          holdProgress={editMode ? 0 : sheetHoldProgress}
           playheadBeat={
-            mode === 'rhythm' && rhythmState.phase === 'running'
+            !editMode && mode === 'rhythm' && rhythmState.phase === 'running'
               ? rhythmState.currentBeat
               : null
           }
           octaveShift={octaveShift}
-          showNoteLabels={showNoteLabels}
+          showNoteLabels={editMode ? true : showNoteLabels}
+          editMode={editMode}
           onNoteClick={handleNoteClick}
-          onMeasureClick={!isRhythmActive ? handleMeasureClick : undefined}
+          onMeasureClick={!editMode && !isRhythmActive ? handleMeasureClick : undefined}
         />
 
         {/* Visual Count-In Overlay for Stage 3 */}
-        {mode === 'rhythm' &&
+        {!editMode &&
+          mode === 'rhythm' &&
           rhythmState.phase === 'count-in' &&
           rhythmState.countInDisplayBeat !== null && (
             <div className="countin-overlay" aria-live="assertive">
@@ -1834,7 +2224,193 @@ export function PracticeSection({
           )}
       </div>
 
+      {/* Interactive Score Editor Panel (replaces Live Pitch HUD cleanly on 1 screen) */}
+      {editMode && (
+        <section className="score-editor-card" aria-label="Editor da partitura">
+          {selectedEditNote ? (
+            <>
+              {/* Header: Selected note badge + prev/play/next */}
+              <div className="editor-header-row">
+                <div className="editor-note-summary">
+                  <span className="editor-badge-pill">{selectedEditLabel}</span>
+                  <span className="editor-meta-text">
+                    Nota {safeEditIndex + 1}/{track.notes.length} · Comp.{' '}
+                    {selectedEditNote.measure}
+                  </span>
+                </div>
+
+                <div className="editor-nav-group">
+                  <button
+                    type="button"
+                    className="editor-nav-btn"
+                    disabled={safeEditIndex <= 0}
+                    onClick={() => {
+                      const prevIdx = Math.max(0, safeEditIndex - 1);
+                      setEditNoteIndex(prevIdx);
+                      const n = track.notes[prevIdx];
+                      if (n) playReferenceNote(n.midi + octaveShift * 12);
+                    }}
+                    aria-label="Nota anterior"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="editor-nav-btn"
+                    onClick={() =>
+                      playReferenceNote(selectedEditNote.midi + octaveShift * 12)
+                    }
+                    title="Ouvir nota selecionada"
+                    aria-label="Ouvir nota selecionada"
+                  >
+                    ♪
+                  </button>
+                  <button
+                    type="button"
+                    className="editor-nav-btn"
+                    disabled={safeEditIndex >= track.notes.length - 1}
+                    onClick={() => {
+                      const nextIdx = Math.min(
+                        track.notes.length - 1,
+                        safeEditIndex + 1,
+                      );
+                      setEditNoteIndex(nextIdx);
+                      const n = track.notes[nextIdx];
+                      if (n) playReferenceNote(n.midi + octaveShift * 12);
+                    }}
+                    aria-label="Próxima nota"
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 1: Pitch adjustments */}
+              <div className="editor-pitch-grid" role="group" aria-label="Ajustar altura da nota">
+                <button
+                  type="button"
+                  className="editor-pitch-btn"
+                  onClick={() => handleEditPitch(-12)}
+                >
+                  −1 8ª
+                </button>
+                <button
+                  type="button"
+                  className="editor-pitch-btn primary-step"
+                  onClick={() => handleEditPitch(-1)}
+                >
+                  −1 st
+                </button>
+                <button
+                  type="button"
+                  className="editor-pitch-btn primary-step"
+                  onClick={() => handleEditPitch(1)}
+                >
+                  +1 st
+                </button>
+                <button
+                  type="button"
+                  className="editor-pitch-btn"
+                  onClick={() => handleEditPitch(12)}
+                >
+                  +1 8ª
+                </button>
+              </div>
+
+              {/* Row 2: Duration figures + Dotted toggle */}
+              <div className="editor-duration-row" role="group" aria-label="Duração da nota">
+                {DURATION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    title={opt.title}
+                    className={`editor-dur-btn ${selectedEditNote.durationType === opt.type ? 'active' : ''}`}
+                    onClick={() =>
+                      handleEditDuration(opt.type, selectedEditNote.dotted)
+                    }
+                  >
+                    <span className="editor-dur-sym" aria-hidden="true">
+                      {opt.symbol}
+                    </span>
+                    <span className="editor-dur-short">{opt.short}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  title="Nota pontuada (+50% de duração)"
+                  className={`editor-dur-btn dotted-btn ${selectedEditNote.dotted ? 'active' : ''}`}
+                  onClick={() =>
+                    handleEditDuration(
+                      selectedEditNote.durationType,
+                      !selectedEditNote.dotted,
+                    )
+                  }
+                >
+                  <span className="editor-dur-sym" aria-hidden="true">•</span>
+                  <span className="editor-dur-short">Ponto</span>
+                </button>
+              </div>
+
+              {/* Row 3: Lyric input */}
+              <div className="editor-lyric-row">
+                <label className="editor-lyric-label" htmlFor="note-lyric-input">
+                  Letra:
+                </label>
+                <input
+                  id="note-lyric-input"
+                  type="text"
+                  className="editor-lyric-input"
+                  value={selectedEditNote.lyric ?? ''}
+                  onChange={(e) => handleEditLyric(e.target.value)}
+                  placeholder="Sílaba opcional..."
+                />
+              </div>
+
+              {/* Row 4: Insert / Turn to Rest / Delete */}
+              <div className="editor-actions-grid">
+                <button
+                  type="button"
+                  className="editor-act-btn add"
+                  onClick={handleInsertNote}
+                >
+                  + Inserir
+                </button>
+                <button
+                  type="button"
+                  className="editor-act-btn"
+                  onClick={() => handleDeleteNote('rest')}
+                  title="Remove a nota mantendo o espaço como pausa para não desalinhar os compassos"
+                >
+                  𝄽 Virar pausa
+                </button>
+                <button
+                  type="button"
+                  className="editor-act-btn danger"
+                  onClick={() => handleDeleteNote('ripple')}
+                  title="Remove a nota e puxa as próximas para trás"
+                >
+                  ✕ Apagar
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="editor-empty-state">
+              <p>Esta faixa está vazia.</p>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleInsertNote}
+              >
+                + Adicionar primeira nota
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Prominent Block Completion Card (replaces Live HUD immediately below sheet music!) */}
+      {!editMode && (
+        <>
       {isStage1Completed && (
         <section className="completion-card prominent" aria-live="polite">
           <div className="completion-top">
@@ -2270,59 +2846,82 @@ export function PracticeSection({
             </div>
           </section>
         )}
+        </>
+      )}
 
-      {micError && (
+      {!editMode && micError && (
         <div className="error-banner" role="alert">
           {micError.message}
         </div>
       )}
 
       {/* Primary Action Row */}
-      <div className="practice-action-row">
-        <button
-          type="button"
-          className={`btn-secondary ${isPlayingPreview ? 'playing' : ''}`}
-          disabled={isRhythmActive}
-          onClick={handleTogglePreview}
-        >
-          {isPlayingPreview
-            ? '■ Parar áudio'
-            : isWholeSongRange
-              ? '▶ Ouvir melodia'
-              : '▶ Ouvir trecho'}
-        </button>
+      {editMode ? (
+        <div className="practice-action-row">
+          <button
+            type="button"
+            className={`btn-secondary ${isPlayingPreview ? 'playing' : ''}`}
+            disabled={track.notes.length === 0}
+            onClick={handleToggleEditPreview}
+          >
+            {isPlayingPreview ? '■ Parar áudio' : '▶ Ouvir daqui'}
+          </button>
 
-        {mode === 'rhythm' ? (
-          isRhythmActive ? (
-            <button
-              type="button"
-              className="btn-primary mic-active"
-              onClick={handleStopRhythm}
-            >
-              ■ Parar Validação
-            </button>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleExitEditMode}
+          >
+            ✓ Concluir Edição
+          </button>
+        </div>
+      ) : (
+        <div className="practice-action-row">
+          <button
+            type="button"
+            className={`btn-secondary ${isPlayingPreview ? 'playing' : ''}`}
+            disabled={isRhythmActive}
+            onClick={handleTogglePreview}
+          >
+            {isPlayingPreview
+              ? '■ Parar áudio'
+              : isWholeSongRange
+                ? '▶ Ouvir melodia'
+                : '▶ Ouvir trecho'}
+          </button>
+
+          {mode === 'rhythm' ? (
+            isRhythmActive ? (
+              <button
+                type="button"
+                className="btn-primary mic-active"
+                onClick={handleStopRhythm}
+              >
+                ■ Parar Validação
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={rhythmNotes.length === 0}
+                onClick={() => void handleStartRhythm()}
+              >
+                {rhythmState.phase === 'finished'
+                  ? '↺ Tentar Novamente'
+                  : '▶ Iniciar Validação'}
+              </button>
+            )
           ) : (
             <button
               type="button"
-              className="btn-primary"
-              disabled={rhythmNotes.length === 0}
-              onClick={() => void handleStartRhythm()}
+              className={`btn-primary ${isListening ? 'mic-active' : ''}`}
+              onClick={onToggleMic}
             >
-              {rhythmState.phase === 'finished'
-                ? '↺ Tentar Novamente'
-                : '▶ Iniciar Validação'}
+              {isListening ? 'Pausar Microfone' : 'Ativar Microfone'}
             </button>
-          )
-        ) : (
-          <button
-            type="button"
-            className={`btn-primary ${isListening ? 'mic-active' : ''}`}
-            onClick={onToggleMic}
-          >
-            {isListening ? 'Pausar Microfone' : 'Ativar Microfone'}
-          </button>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
