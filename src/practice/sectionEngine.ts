@@ -72,7 +72,10 @@ export interface SectionStepResult {
 }
 
 export function formatSectionKey(range: MeasureRange): string {
-  return `${range.startMeasure}-${range.endMeasure}`;
+  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
+  return extra > 0
+    ? `${range.startMeasure}-${range.endMeasure}+${extra}`
+    : `${range.startMeasure}-${range.endMeasure}`;
 }
 
 export function formatPassageLabel(
@@ -82,10 +85,15 @@ export function formatPassageLabel(
   if (range.startMeasure <= 1 && range.endMeasure >= totalMeasures) {
     return 'Música inteira';
   }
-  if (range.startMeasure === range.endMeasure) {
-    return `Comp. ${range.startMeasure}`;
+  const base =
+    range.startMeasure === range.endMeasure
+      ? `Comp. ${range.startMeasure}`
+      : `Comp. ${range.startMeasure}–${range.endMeasure}`;
+  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
+  if (extra > 0) {
+    return `${base} (+${extra} ${extra === 1 ? 'nota' : 'notas'})`;
   }
-  return `Comp. ${range.startMeasure}–${range.endMeasure}`;
+  return base;
 }
 
 /**
@@ -105,7 +113,7 @@ export function getNextPassageRange(
   const span = Math.max(1, end - start + 1);
   const nextStart = end + 1;
   const nextEnd = Math.min(safeTotal, nextStart + span - 1);
-  return { startMeasure: nextStart, endMeasure: nextEnd };
+  return { startMeasure: nextStart, endMeasure: nextEnd, extraEndNotes: 0 };
 }
 
 export function buildSuggestedSections(
@@ -145,18 +153,34 @@ export function extractSectionNotes(
   allNotes: ScoreNote[],
   range: MeasureRange,
 ): ScoreNote[] {
-  return allNotes.filter(
-    (n) => n.measure >= range.startMeasure && n.measure <= range.endMeasure,
-  );
+  const start = Math.min(range.startMeasure, range.endMeasure);
+  const end = Math.max(range.startMeasure, range.endMeasure);
+  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
+
+  let firstIdx = -1;
+  let lastIdx = -1;
+  for (let i = 0; i < allNotes.length; i++) {
+    const m = allNotes[i].measure;
+    if (m >= start && m <= end) {
+      if (firstIdx === -1) firstIdx = i;
+      lastIdx = i;
+    }
+  }
+
+  if (firstIdx === -1) return [];
+  const sliceEnd = Math.min(allNotes.length, lastIdx + 1 + extra);
+  return allNotes.slice(firstIdx, sliceEnd);
 }
 
 export function createSectionPracticeState(
   allNotes: ScoreNote[],
   range: MeasureRange,
 ): SectionPracticeState {
+  const extra = Math.max(0, Math.round(range.extraEndNotes ?? 0));
   const normalized: MeasureRange = {
     startMeasure: Math.min(range.startMeasure, range.endMeasure),
     endMeasure: Math.max(range.startMeasure, range.endMeasure),
+    ...(extra > 0 ? { extraEndNotes: extra } : {}),
   };
   const sectionNotes = extractSectionNotes(allNotes, normalized);
 

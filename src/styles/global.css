@@ -1013,7 +1013,7 @@ button {
 /* Bottom Section Navigation */
 .section-nav {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   margin-top: 10px;
   padding: 5px;
@@ -2616,6 +2616,12 @@ button {
   padding-top: 6px;
 }
 
+.stepper-label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .stepper-label {
   font-size: 0.78rem;
   color: var(--text-secondary);
@@ -3076,5 +3082,242 @@ button {
   color: var(--text-secondary);
   line-height: 1.35;
 }
+
+/* Zero-Scroll Single-Screen Practice Studio Layout */
+.section-practice .section-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.practice-view.compact-fit {
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+  padding: 2px 0 6px;
+  justify-content: space-between;
+}
+
+.practice-topbar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-home-btn,
+.topbar-mode-btn,
+.topbar-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.topbar-home-btn:hover,
+.topbar-mode-btn:hover:not(:disabled),
+.topbar-settings-btn:hover:not(:disabled) {
+  background: var(--bg-elevated-hover);
+}
+
+.topbar-home-btn:active,
+.topbar-mode-btn:active:not(:disabled),
+.topbar-settings-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.topbar-mode-btn {
+  width: 100%;
+  min-width: 0;
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+}
+
+.topbar-mode-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-caret {
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.topbar-settings-btn.has-config {
+  border-color: rgba(56, 189, 248, 0.48);
+  color: var(--flat);
+}
+
+.topbar-mode-btn:disabled,
+.topbar-settings-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Mode Menu Modal Cards */
+.mode-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mode-menu-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  text-align: left;
+  color: var(--text-primary);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.mode-menu-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mode-menu-card.active {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.52);
+}
+
+.mode-menu-step {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.mode-menu-card.active .mode-menu-step {
+  background: rgba(52, 211, 153, 0.24);
+  color: #6ee7b7;
+}
+
+.mode-menu-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.mode-menu-copy strong {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.mode-menu-copy small {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.mode-menu-check {
+  font-weight: 800;
+  color: #6ee7b7;
+  font-size: 1rem;
+}
+
+/* Unified Settings Modal Tabs */
+.unified-settings-modal {
+  max-height: 86dvh;
+}
+
+.settings-modal-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid var(--border);
+}
+
+.settings-tab-btn {
+  min-height: 34px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.settings-tab-btn.active {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+}
+
+.settings-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  max-height: 52dvh;
+  padding-right: 2px;
+}
+
+.modal-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Compact vertical rhythm inside Practice view to eliminate scrolling */
+.compact-fit .sheet-card {
+  padding: 4px 2px;
+}
+
+.compact-fit .hud-card {
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.compact-fit .pitch-box {
+  padding: 8px 8px;
+  gap: 1px;
+}
+
+.compact-fit .pitch-box-note {
+  font-size: 1.48rem;
+}
+
+.compact-fit .guidance-pill {
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+.compact-fit .hud-ctrl-btn {
+  min-height: 38px;
+  font-size: 0.78rem;
+}
+
+.compact-fit .practice-action-row {
+  flex-shrink: 0;
+}
+
 
 

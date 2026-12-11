@@ -4,23 +4,20 @@ interface SectionNavProps {
   activeSection: AppSection;
   onSelect: (section: AppSection) => void;
   songCount?: number;
-  hasActiveSong?: boolean;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
-  id: AppSection;
+  id: 'tuner' | 'repertoire';
   label: string;
 }> = [
   { id: 'tuner', label: 'Afinador' },
   { id: 'repertoire', label: 'Repertório' },
-  { id: 'practice', label: 'Treino' },
 ];
 
 export function SectionNav({
   activeSection,
   onSelect,
   songCount,
-  hasActiveSong,
 }: SectionNavProps) {
   return (
     <nav className="section-nav" aria-label="Seções do aplicativo">
@@ -65,30 +62,10 @@ export function SectionNav({
                   <circle cx="18" cy="16" r="3" />
                 </svg>
               )}
-              {item.id === 'practice' && (
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="3" y="4" width="18" height="16" rx="3" />
-                  <path d="M7 9h10" />
-                  <path d="M7 13h6" />
-                  <circle cx="16.5" cy="14" r="1.5" fill="currentColor" />
-                </svg>
-              )}
             </span>
             <span className="section-nav-label">{item.label}</span>
             {item.id === 'repertoire' && typeof songCount === 'number' && songCount > 0 && (
               <span className="section-nav-badge">{songCount}</span>
-            )}
-            {item.id === 'practice' && hasActiveSong && !isActive && (
-              <span className="section-nav-dot" aria-hidden="true" />
             )}
           </button>
         );

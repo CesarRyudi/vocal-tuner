@@ -304,7 +304,6 @@ export function App() {
 
         {activeSection === 'practice' && activeSong && (
           <PracticeSection
-            songs={repertoire.songs}
             song={activeSong}
             notation={prefs.notation}
             a4Hz={prefs.a4Hz}
@@ -330,9 +329,6 @@ export function App() {
             pitchInfo={pitchInfo}
             onStartMic={start}
             onToggleMic={toggle}
-            onSelectSong={(id) =>
-              setRepertoire((prev) => ({ ...prev, activeSongId: id }))
-            }
             onRegisterFrameListener={handleRegisterFrameListener}
             onUpdateProgress={handleUpdateProgress}
             onUpdateTranspose={handleUpdateTranspose}
@@ -412,12 +408,13 @@ export function App() {
         </div>
       )}
 
-      <SectionNav
-        activeSection={activeSection}
-        onSelect={navigate}
-        songCount={repertoire.songs.filter((s) => s.sourceFormat !== 'builtin').length}
-        hasActiveSong={Boolean(activeSong)}
-      />
+      {activeSection !== 'practice' && (
+        <SectionNav
+          activeSection={activeSection}
+          onSelect={navigate}
+          songCount={repertoire.songs.filter((s) => s.sourceFormat !== 'builtin').length}
+        />
+      )}
     </div>
   );
 }

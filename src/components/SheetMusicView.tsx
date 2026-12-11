@@ -17,6 +17,8 @@ export type NoteVisualStatus = 'hit' | 'partial' | 'miss' | 'active-error';
 export interface MeasureRange {
   startMeasure: number;
   endMeasure: number;
+  /** Optional extra notes beyond endMeasure (e.g. a phrase resolving on the downbeat of the next measure). */
+  extraEndNotes?: number;
 }
 
 interface SheetMusicViewProps {
@@ -159,6 +161,30 @@ export function SheetMusicView({
     Math.min(10, (errorMarginPercent / 100) * 8.5),
   );
 
+  const sectionNoteIndexSet = useMemo(() => {
+    if (!sectionRange) return null;
+    const start = Math.min(sectionRange.startMeasure, sectionRange.endMeasure);
+    const end = Math.max(sectionRange.startMeasure, sectionRange.endMeasure);
+    const extra = Math.max(0, Math.round(sectionRange.extraEndNotes ?? 0));
+
+    let firstIdx = -1;
+    let lastIdx = -1;
+    for (let i = 0; i < layout.notes.length; i++) {
+      const m = layout.notes[i].note.measure;
+      if (m >= start && m <= end) {
+        if (firstIdx === -1) firstIdx = i;
+        lastIdx = i;
+      }
+    }
+    if (firstIdx === -1) return new Set<number>();
+    const sliceEnd = Math.min(layout.notes.length, lastIdx + 1 + extra);
+    const set = new Set<number>();
+    for (let i = firstIdx; i < sliceEnd; i++) {
+      set.add(layout.notes[i].note.index);
+    }
+    return set;
+  }, [layout.notes, sectionRange]);
+
   const sectionHighlight = useMemo(() => {
     if (!sectionRange) return null;
     const first = layout.measures.find(
@@ -168,8 +194,18 @@ export function SheetMusicView({
       (m) => m.measureNumber === sectionRange.endMeasure,
     );
     if (!first || !last) return null;
-    return { x: first.startX, width: last.endX - first.startX };
-  }, [layout.measures, sectionRange]);
+    let endX = last.endX;
+    if (sectionNoteIndexSet && sectionNoteIndexSet.size > 0) {
+      let maxNoteX = endX;
+      for (const item of layout.notes) {
+        if (sectionNoteIndexSet.has(item.note.index)) {
+          maxNoteX = Math.max(maxNoteX, item.x + 20);
+        }
+      }
+      endX = Math.max(endX, maxNoteX);
+    }
+    return { x: first.startX, width: endX - first.startX };
+  }, [layout.measures, layout.notes, sectionRange, sectionNoteIndexSet]);
 
   const clampedHold = Math.max(0, Math.min(1, holdProgress));
   const ringRadius = 17;
@@ -430,9 +466,7 @@ export function SheetMusicView({
           {layout.notes.map((item) => {
             const { note, x, y, stemDirection, ledgerLinesY, accidental } = item;
             const inSection =
-              !sectionRange ||
-              (note.measure >= sectionRange.startMeasure &&
-                note.measure <= sectionRange.endMeasure);
+              !sectionNoteIndexSet || sectionNoteIndexSet.has(note.index);
             const isTarget = note.index === activeNoteIndex && inSection;
             const status = noteStatuses[note.index];
             const badge = noteBadges[note.index];

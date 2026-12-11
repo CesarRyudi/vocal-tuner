@@ -26,7 +26,6 @@ import {
 import {
   DEFAULT_TRANSPOSITION,
   formatSemitoneShift,
-  formatTranspositionBadge,
   normalizeTransposition,
   transposeSongKey,
 } from '../music/transpose';
@@ -73,7 +72,6 @@ import {
 export type PracticeMode = 'note-by-note' | 'section' | 'rhythm';
 
 interface PracticeSectionProps {
-  songs: Song[];
   song: Song;
   notation: NotationMode;
   a4Hz: number;
@@ -89,7 +87,6 @@ interface PracticeSectionProps {
   pitchInfo: PitchInfo | null;
   onStartMic: () => Promise<void>;
   onToggleMic: () => void;
-  onSelectSong: (songId: string) => void;
   onRegisterFrameListener: (fn: ((frame: AudioFrame) => void) | null) => void;
   onUpdateProgress: (songId: string, patch: Partial<SongProgress>) => void;
   onUpdateTranspose: (songId: string, transpose: SongTransposition) => void;
@@ -121,7 +118,6 @@ function defaultChunkSizeForSong(totalMeasures: number): ChunkSizeOption {
 }
 
 export function PracticeSection({
-  songs,
   song,
   notation,
   a4Hz,
@@ -137,7 +133,6 @@ export function PracticeSection({
   pitchInfo,
   onStartMic,
   onToggleMic,
-  onSelectSong,
   onRegisterFrameListener,
   onUpdateProgress,
   onUpdateTranspose,
@@ -158,9 +153,9 @@ export function PracticeSection({
   );
 
   const [mode, setMode] = useState<PracticeMode>('note-by-note');
-  const [transposeMenuOpen, setTransposeMenuOpen] = useState(false);
-  const [passageMenuOpen, setPassageMenuOpen] = useState(false);
-  const [rigorMenuOpen, setRigorMenuOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'passage' | 'transpose' | 'rigor'>('passage');
   const [showNoteLabels, setShowNoteLabels] = useState(true);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
 
@@ -272,19 +267,18 @@ export function PracticeSection({
   const isPreviewRef = useRef(isPlayingPreview);
   isPreviewRef.current = isPlayingPreview;
 
-  // Close any open settings modal on Escape
+  // Close any open modal on Escape
   useEffect(() => {
-    if (!transposeMenuOpen && !passageMenuOpen && !rigorMenuOpen) return;
+    if (!modeMenuOpen && !settingsMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setTransposeMenuOpen(false);
-        setPassageMenuOpen(false);
-        setRigorMenuOpen(false);
+        setModeMenuOpen(false);
+        setSettingsMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [transposeMenuOpen, passageMenuOpen, rigorMenuOpen]);
+  }, [modeMenuOpen, settingsMenuOpen]);
 
   const stopRhythmLoop = useCallback(() => {
     if (rhythmRafRef.current !== null) {
@@ -448,21 +442,29 @@ export function PracticeSection({
     (nextRange: MeasureRange, syncChunkSize = false, autoPlay = false) => {
       sharedSynth.stopAll();
       setIsPlayingPreview(false);
+      const startMeasure = Math.max(
+        1,
+        Math.min(
+          song.totalMeasures,
+          Math.min(nextRange.startMeasure, nextRange.endMeasure),
+        ),
+      );
+      const endMeasure = Math.max(
+        1,
+        Math.min(
+          song.totalMeasures,
+          Math.max(nextRange.startMeasure, nextRange.endMeasure),
+        ),
+      );
+      const notesAfterEnd = track.notes.filter((n) => n.measure > endMeasure).length;
+      const clampedExtra = Math.max(
+        0,
+        Math.min(notesAfterEnd, Math.round(nextRange.extraEndNotes ?? 0)),
+      );
       const clamped: MeasureRange = {
-        startMeasure: Math.max(
-          1,
-          Math.min(
-            song.totalMeasures,
-            Math.min(nextRange.startMeasure, nextRange.endMeasure),
-          ),
-        ),
-        endMeasure: Math.max(
-          1,
-          Math.min(
-            song.totalMeasures,
-            Math.max(nextRange.startMeasure, nextRange.endMeasure),
-          ),
-        ),
+        startMeasure,
+        endMeasure,
+        ...(clampedExtra > 0 ? { extraEndNotes: clampedExtra } : {}),
       };
       setSectionRange(clamped);
 
@@ -838,7 +840,6 @@ export function PracticeSection({
     displaySong.keySignatureFifths,
     notation,
   );
-  const transposeSummaryBadge = formatTranspositionBadge(transpose);
   const isTransposed = octaveShift !== 0 || semitoneShift !== 0;
 
   const masteredSet = useMemo(
@@ -846,11 +847,12 @@ export function PracticeSection({
     [song.progress?.masteredSections],
   );
 
-  const passageLabel = isWholeSongRange
-    ? 'Música inteira'
-    : sectionRange.startMeasure === sectionRange.endMeasure
-      ? `Comp. ${sectionRange.startMeasure}`
-      : `Comp. ${sectionRange.startMeasure}–${sectionRange.endMeasure}`;
+  const passageLabel = formatPassageLabel(sectionRange, song.totalMeasures);
+  const extraEndNotes = Math.max(0, Math.round(sectionRange.extraEndNotes ?? 0));
+  const maxExtraEndNotes = useMemo(
+    () => track.notes.filter((n) => n.measure > sectionRange.endMeasure).length,
+    [track.notes, sectionRange.endMeasure],
+  );
 
   // Build guidance text & visual tone (100% percentage-based, zero cents)
   let coachTone = 'waiting';
@@ -1045,612 +1047,669 @@ export function PracticeSection({
     );
   };
 
+  const PRACTICE_MODES: ReadonlyArray<{
+    id: PracticeMode;
+    step: string;
+    label: string;
+    shortLabel: string;
+    description: string;
+  }> = [
+    {
+      id: 'note-by-note',
+      step: '1',
+      label: 'Nota a Nota',
+      shortLabel: '1. Nota a Nota',
+      description: 'Avança automaticamente a cada nota afinada.',
+    },
+    {
+      id: 'section',
+      step: '2',
+      label: 'Sequência',
+      shortLabel: '2. Sequência',
+      description: 'Acerte o trecho inteiro seguido sem errar.',
+    },
+    {
+      id: 'rhythm',
+      step: '3',
+      label: 'Tempo & Ritmo',
+      shortLabel: '3. Tempo & Ritmo',
+      description: 'Validação com metrônomo, entrada e duração.',
+    },
+  ];
+
+  const currentModeInfo =
+    PRACTICE_MODES.find((m) => m.id === mode) ?? PRACTICE_MODES[0];
+
   return (
-    <div className="practice-view">
-      {/* Compact Header Bar: Song Picker + Import */}
-      <div className="practice-header">
-        <div className="practice-song-picker">
-          <select
-            aria-label="Selecionar música para treino"
-            value={song.id}
-            disabled={isRhythmActive}
-            onChange={(e) => onSelectSong(e.target.value)}
-          >
-            {songs.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="chip-btn"
-            onClick={onGoToRepertoire}
-            title="Importar nova música"
-          >
-            + Importar
-          </button>
-        </div>
-      </div>
-
-      {/* 3-Stage Progressive Mode Switcher */}
-      <div className="mode-tabs" role="tablist" aria-label="Etapas de treino">
+    <div className="practice-view compact-fit">
+      {/* Single-Row Top Bar: Home (Repertório) + Mode Menu + Unified Settings Menu */}
+      <div className="practice-topbar">
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'note-by-note'}
-          className={`mode-tab ${mode === 'note-by-note' ? 'active' : ''}`}
-          onClick={() => handleSwitchMode('note-by-note')}
+          className="topbar-home-btn"
+          onClick={onGoToRepertoire}
+          title="Voltar ao Repertório"
+          aria-label="Voltar ao Repertório"
         >
-          <span className="mode-step-num">1</span>
-          <span>Nota a Nota</span>
+          <span aria-hidden="true">⌂</span>
+          <span>Repertório</span>
         </button>
 
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'section'}
-          className={`mode-tab ${mode === 'section' ? 'active' : ''}`}
-          onClick={() => handleSwitchMode('section')}
+          className="topbar-mode-btn"
+          aria-haspopup="dialog"
+          aria-expanded={modeMenuOpen}
+          disabled={isRhythmActive}
+          onClick={() => setModeMenuOpen(true)}
+          title="Escolher modo de treino"
         >
-          <span className="mode-step-num">2</span>
-          <span>Sequência</span>
+          <span className="topbar-mode-label">{currentModeInfo.shortLabel}</span>
+          <span className="topbar-caret" aria-hidden="true">▾</span>
         </button>
 
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'rhythm'}
-          className={`mode-tab ${mode === 'rhythm' ? 'active' : ''}`}
-          onClick={() => handleSwitchMode('rhythm')}
+          className={`topbar-settings-btn ${isTransposed || anyOctave || !isWholeSongRange ? 'has-config' : ''}`}
+          aria-haspopup="dialog"
+          aria-expanded={settingsMenuOpen}
+          disabled={isRhythmActive}
+          onClick={() => setSettingsMenuOpen(true)}
+          title="Abrir configurações do treino (Trecho, Oitava, Tom, Rigor)"
+          aria-label="Configurações do treino"
         >
-          <span className="mode-step-num">3</span>
-          <span>Tempo &amp; Ritmo</span>
+          <span aria-hidden="true">⚙</span>
+          <span>Ajustes</span>
         </button>
       </div>
 
-      {/* Compact Settings Toolbar Strip (Modals for Trecho, Tom & Rigor — zero clutter!) */}
-      <div className="practice-settings-strip" role="toolbar" aria-label="Ajustes do treino">
-        <button
-          type="button"
-          className={`setting-pill ${!isWholeSongRange ? 'active' : ''}`}
-          aria-haspopup="dialog"
-          aria-expanded={passageMenuOpen}
-          disabled={isRhythmActive}
-          onClick={() => setPassageMenuOpen(true)}
-          title="Escolher tamanho e trecho da música para todos os modos"
-        >
-          <span className="setting-pill-icon" aria-hidden="true">◫</span>
-          <span className="setting-pill-text">{passageLabel}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`setting-pill ${isTransposed || anyOctave ? 'active-alt' : ''}`}
-          aria-haspopup="dialog"
-          aria-expanded={transposeMenuOpen}
-          disabled={isRhythmActive}
-          onClick={() => setTransposeMenuOpen(true)}
-          title="Abrir menu de ajuste de Oitava e Tom"
-        >
-          <span className="setting-pill-icon" aria-hidden="true">⚙</span>
-          <span className="setting-pill-text">
-            {anyOctave
-              ? '8ª Livre'
-              : transposeSummaryBadge
-                ? transposeSummaryBadge
-                : 'Oitava e Tom'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="setting-pill"
-          aria-haspopup="dialog"
-          aria-expanded={rigorMenuOpen}
-          disabled={isRhythmActive}
-          onClick={() => setRigorMenuOpen(true)}
-          title="Ajustar rigor e margem de erro da afinação"
-        >
-          <span className="setting-pill-icon" aria-hidden="true">◎</span>
-          <span className="setting-pill-text">Rigor ±{errorMarginPercent}%</span>
-        </button>
-
-        <button
-          type="button"
-          className={`setting-pill ${showNoteLabels ? 'active' : ''}`}
-          onClick={() => setShowNoteLabels((v) => !v)}
-          title="Mostrar ou ocultar nomes das notas na partitura"
-        >
-          <span className="setting-pill-text">Nomes</span>
-        </button>
-      </div>
-
-      {/* Stage 3 Inline Tempo & Metronome Strip (compact 1-row) */}
-      {mode === 'rhythm' && (
-        <div className="rhythm-inline-bar">
-          <span className="tempo-badge">
-            <strong>{effectiveBpm}</strong> BPM ({speedPercent}%)
-          </span>
-
-          <div className="speed-presets">
-            {SPEED_PRESETS.map((pct) => (
-              <button
-                key={pct}
-                type="button"
-                disabled={isRhythmActive}
-                className={`tol-btn ${speedPercent === pct ? 'active' : ''}`}
-                onClick={() => setSpeedPercent(pct)}
-              >
-                {pct}%
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            className={`chip-btn ${metronomeEnabled ? 'active' : ''}`}
-            onClick={() => setMetronomeEnabled((v) => !v)}
-          >
-            {metronomeEnabled ? 'Metrônomo ON' : 'Metrônomo OFF'}
-          </button>
-        </div>
-      )}
-
-      {/* MODAL 1: Unified Passage & Block Size Menu (applies to ALL 3 modes) */}
-      {passageMenuOpen && (
+      {/* MODAL 1: Extensible Practice Modes Menu */}
+      {modeMenuOpen && (
         <div
           className="modal-backdrop"
           role="presentation"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPassageMenuOpen(false);
+            if (e.target === e.currentTarget) setModeMenuOpen(false);
           }}
         >
           <div
             className="transpose-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Tamanho e seleção de trecho"
+            aria-label="Modos de treino"
           >
             <div className="modal-header">
               <div>
-                <h3>Trecho de Estudo</h3>
-                <p>
-                  Ativo em todos os modos: <strong>{passageLabel}</strong> (
-                  {activePassageNotes.length}{' '}
-                  {activePassageNotes.length === 1 ? 'nota' : 'notas'})
-                </p>
+                <h3>Modos de Treino</h3>
+                <p>{song.title}</p>
               </div>
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setPassageMenuOpen(false)}
-                aria-label="Fechar menu de trecho"
+                onClick={() => setModeMenuOpen(false)}
+                aria-label="Fechar modos"
               >
                 ✕
               </button>
             </div>
 
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Tamanho padrão do bloco</span>
-                <span className="modal-key-tag">
-                  {chunkSize === 'all'
-                    ? `${song.totalMeasures} comp.`
-                    : `${currentSpan} ${currentSpan === 1 ? 'compasso' : 'compassos'}`}
-                </span>
-              </div>
-
-              <div className="chunk-preset-grid">
-                {availableChunkSizes.map((opt) => (
+            <div className="mode-menu-list" role="radiogroup" aria-label="Escolher modo de treino">
+              {PRACTICE_MODES.map((item) => {
+                const isActive = mode === item.id;
+                return (
                   <button
-                    key={String(opt.value)}
+                    key={item.id}
                     type="button"
-                    className={`octave-opt-btn ${chunkSize === opt.value ? 'active' : ''}`}
-                    onClick={() => handleSelectChunkSize(opt.value)}
+                    role="radio"
+                    aria-checked={isActive}
+                    className={`mode-menu-card ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      handleSwitchMode(item.id);
+                      setModeMenuOpen(false);
+                    }}
                   >
-                    <strong>{opt.label}</strong>
+                    <span className="mode-menu-step">{item.step}</span>
+                    <div className="mode-menu-copy">
+                      <strong>{item.label}</strong>
+                      <small>{item.description}</small>
+                    </div>
+                    {isActive && (
+                      <span className="mode-menu-check" aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
                   </button>
-                ))}
-              </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
-              {song.totalMeasures > 2 && (
-                <div className="custom-span-stepper">
-                  <span className="stepper-label">Tamanho personalizado:</span>
-                  <div className="stepper-controls">
-                    <button
-                      type="button"
-                      className="tone-step-btn"
-                      disabled={currentSpan <= 1}
-                      onClick={() => handleSelectChunkSize(Math.max(1, currentSpan - 1))}
-                      aria-label="Diminuir tamanho do bloco"
-                    >
-                      −
-                    </button>
-                    <span className="stepper-value">
-                      {currentSpan} comp.
-                    </span>
-                    <button
-                      type="button"
-                      className="tone-step-btn"
-                      disabled={currentSpan >= song.totalMeasures}
-                      onClick={() =>
-                        handleSelectChunkSize(
-                          Math.min(song.totalMeasures, currentSpan + 1),
-                        )
-                      }
-                      aria-label="Aumentar tamanho do bloco"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              )}
+      {/* MODAL 2: Unified Practice Settings Menu (Trecho + Oitava/Tom + Rigor/Visual/Ritmo) */}
+      {settingsMenuOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsMenuOpen(false);
+          }}
+        >
+          <div
+            className="transpose-modal unified-settings-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configurações do treino"
+          >
+            <div className="modal-header">
+              <div>
+                <h3>Ajustes do Treino</h3>
+                <p>
+                  {song.title} · <strong>{passageLabel}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsMenuOpen(false)}
+                aria-label="Fechar ajustes"
+              >
+                ✕
+              </button>
             </div>
 
-            {chunkSize !== 'all' && suggestedSections.length > 1 && (
-              <div className="modal-section">
-                <div className="modal-section-head">
-                  <span>Escolher bloco ({suggestedSections.length})</span>
-                </div>
-                <div className="section-chips-row modal-chips">
-                  {suggestedSections.map((sec) => {
-                    const isCurrent = sec.id === formatSectionKey(sectionRange);
-                    const isMastered = masteredSet.has(sec.id);
-                    return (
+            {/* Unified Settings Tabs */}
+            <div className="settings-modal-tabs" role="tablist" aria-label="Categorias de ajustes">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'passage'}
+                className={`settings-tab-btn ${settingsTab === 'passage' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('passage')}
+              >
+                Trecho
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'transpose'}
+                className={`settings-tab-btn ${settingsTab === 'transpose' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('transpose')}
+              >
+                Oitava e Tom
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'rigor'}
+                className={`settings-tab-btn ${settingsTab === 'rigor' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('rigor')}
+              >
+                Rigor &amp; Geral
+              </button>
+            </div>
+
+            {/* TAB 1: TRECHO */}
+            {settingsTab === 'passage' && (
+              <div className="settings-tab-body">
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Tamanho padrão do bloco</span>
+                    <span className="modal-key-tag">
+                      {chunkSize === 'all'
+                        ? `${song.totalMeasures} comp.`
+                        : `${currentSpan} ${currentSpan === 1 ? 'compasso' : 'compassos'}`}
+                    </span>
+                  </div>
+
+                  <div className="chunk-preset-grid">
+                    {availableChunkSizes.map((opt) => (
                       <button
-                        key={sec.id}
+                        key={String(opt.value)}
                         type="button"
-                        className={`section-chip ${isCurrent ? 'active' : ''} ${isMastered ? 'mastered' : ''}`}
-                        onClick={() => {
-                          setPassageMenuOpen(false);
-                          applySectionRange(sec.range, false, true);
-                        }}
+                        className={`octave-opt-btn ${chunkSize === opt.value ? 'active' : ''}`}
+                        onClick={() => handleSelectChunkSize(opt.value)}
                       >
-                        {isMastered && <span aria-hidden="true">✓</span>}
-                        <span>{sec.label}</span>
+                        <strong>{opt.label}</strong>
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+
+                  {song.totalMeasures > 2 && (
+                    <div className="custom-span-stepper">
+                      <span className="stepper-label">Tamanho personalizado:</span>
+                      <div className="stepper-controls">
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={currentSpan <= 1}
+                          onClick={() =>
+                            handleSelectChunkSize(Math.max(1, currentSpan - 1))
+                          }
+                          aria-label="Diminuir tamanho do bloco"
+                        >
+                          −
+                        </button>
+                        <span className="stepper-value">{currentSpan} comp.</span>
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={currentSpan >= song.totalMeasures}
+                          onClick={() =>
+                            handleSelectChunkSize(
+                              Math.min(song.totalMeasures, currentSpan + 1),
+                            )
+                          }
+                          aria-label="Aumentar tamanho do bloco"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {chunkSize !== 'all' && suggestedSections.length > 1 && (
+                  <div className="modal-section">
+                    <div className="modal-section-head">
+                      <span>Escolher bloco ({suggestedSections.length})</span>
+                    </div>
+                    <div className="section-chips-row modal-chips">
+                      {suggestedSections.map((sec) => {
+                        const isCurrent =
+                          sec.id === formatSectionKey(sectionRange);
+                        const isMastered = masteredSet.has(sec.id);
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            className={`section-chip ${isCurrent ? 'active' : ''} ${isMastered ? 'mastered' : ''}`}
+                            onClick={() => {
+                              setSettingsMenuOpen(false);
+                              applySectionRange(sec.range, false, true);
+                            }}
+                          >
+                            {isMastered && <span aria-hidden="true">✓</span>}
+                            <span>{sec.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Intervalo manual de compassos</span>
+                  </div>
+                  <div className="modal-range-row">
+                    <label className="modal-range-field">
+                      <span>De</span>
+                      <select
+                        aria-label="Compasso inicial"
+                        value={sectionRange.startMeasure}
+                        onChange={(e) =>
+                          applySectionRange(
+                            {
+                              startMeasure: Number(e.target.value),
+                              endMeasure: Math.max(
+                                Number(e.target.value),
+                                sectionRange.endMeasure,
+                              ),
+                            },
+                            true,
+                          )
+                        }
+                      >
+                        {Array.from(
+                          { length: song.totalMeasures },
+                          (_, i) => i + 1,
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            Compasso {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="modal-range-field">
+                      <span>Até</span>
+                      <select
+                        aria-label="Compasso final"
+                        value={sectionRange.endMeasure}
+                        onChange={(e) =>
+                          applySectionRange(
+                            {
+                              startMeasure: Math.min(
+                                sectionRange.startMeasure,
+                                Number(e.target.value),
+                              ),
+                              endMeasure: Number(e.target.value),
+                            },
+                            true,
+                          )
+                        }
+                      >
+                        {Array.from(
+                          { length: song.totalMeasures },
+                          (_, i) => i + 1,
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            Compasso {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {!isWholeSongRange && maxExtraEndNotes > 0 && (
+                    <div className="custom-span-stepper">
+                      <div className="stepper-label-stack">
+                        <span className="stepper-label">
+                          Estender além do compasso {sectionRange.endMeasure}
+                        </span>
+                        <small className="modal-hint-text">
+                          Ideal quando a frase termina na 1ª nota do compasso
+                          seguinte
+                        </small>
+                      </div>
+                      <div className="stepper-controls">
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={extraEndNotes <= 0}
+                          onClick={() =>
+                            applySectionRange({
+                              ...sectionRange,
+                              extraEndNotes: Math.max(0, extraEndNotes - 1),
+                            })
+                          }
+                          aria-label="Remover nota extra do final"
+                        >
+                          −
+                        </button>
+                        <span className="stepper-value">
+                          +{extraEndNotes}{' '}
+                          {extraEndNotes === 1 ? 'nota' : 'notas'}
+                        </span>
+                        <button
+                          type="button"
+                          className="tone-step-btn"
+                          disabled={extraEndNotes >= maxExtraEndNotes}
+                          onClick={() =>
+                            applySectionRange({
+                              ...sectionRange,
+                              extraEndNotes: Math.min(
+                                maxExtraEndNotes,
+                                extraEndNotes + 1,
+                              ),
+                            })
+                          }
+                          aria-label="Adicionar nota extra no final"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Intervalo manual de compassos</span>
-              </div>
-              <div className="modal-range-row">
-                <label className="modal-range-field">
-                  <span>De</span>
-                  <select
-                    aria-label="Compasso inicial"
-                    value={sectionRange.startMeasure}
-                    onChange={(e) =>
-                      applySectionRange(
-                        {
-                          startMeasure: Number(e.target.value),
-                          endMeasure: Math.max(
-                            Number(e.target.value),
-                            sectionRange.endMeasure,
-                          ),
-                        },
-                        true,
-                      )
-                    }
-                  >
-                    {Array.from({ length: song.totalMeasures }, (_, i) => i + 1).map(
-                      (m) => (
-                        <option key={m} value={m}>
-                          Compasso {m}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-
-                <label className="modal-range-field">
-                  <span>Até</span>
-                  <select
-                    aria-label="Compasso final"
-                    value={sectionRange.endMeasure}
-                    onChange={(e) =>
-                      applySectionRange(
-                        {
-                          startMeasure: Math.min(
-                            sectionRange.startMeasure,
-                            Number(e.target.value),
-                          ),
-                          endMeasure: Number(e.target.value),
-                        },
-                        true,
-                      )
-                    }
-                  >
-                    {Array.from({ length: song.totalMeasures }, (_, i) => i + 1).map(
-                      (m) => (
-                        <option key={m} value={m}>
-                          Compasso {m}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn-primary modal-done-btn"
-                onClick={() => setPassageMenuOpen(false)}
-              >
-                Concluir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: Octave & Key/Tone Menu */}
-      {transposeMenuOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setTransposeMenuOpen(false);
-          }}
-        >
-          <div
-            className="transpose-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Ajuste de Oitava e Tom"
-          >
-            <div className="modal-header">
-              <div>
-                <h3>Ajuste de Oitava e Tom</h3>
-                <p>
-                  {effectiveKeyName} · Extensão:{' '}
-                  <strong>
-                    {effectiveMinNote} – {effectiveMaxNote}
-                  </strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setTransposeMenuOpen(false)}
-                aria-label="Fechar menu"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="modal-section">
-              <label className="onboarding-any-octave-toggle modal-any-octave">
-                <input
-                  type="checkbox"
-                  checked={anyOctave}
-                  onChange={(e) => onChangeAnyOctave(e.target.checked)}
-                />
-                <div>
-                  <strong>Oitava independente (qualquer oitava)</strong>
-                  <small>
-                    Aceita a nota certa em qualquer oitava, grave ou aguda.
-                  </small>
-                </div>
-              </label>
-            </div>
-
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Oitava (voz masculina / feminina)</span>
-              </div>
-
-              <div className="octave-grid" role="group" aria-label="Escolher oitava">
-                {OCTAVE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={anyOctave}
-                    className={`octave-opt-btn ${!anyOctave && octaveShift === opt.value ? 'active' : ''}`}
-                    onClick={() => applyTranspose(opt.value, semitoneShift)}
-                  >
-                    <strong>{opt.label}</strong>
-                    {opt.hint && <span>{opt.hint}</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Ajuste de Tom (tons e meios-tons)</span>
-                <span className="modal-key-tag">{effectiveKeyName}</span>
-              </div>
-
-              <div className="tone-modal-bar">
-                <button
-                  type="button"
-                  className="tone-step-btn"
-                  onClick={() => applyTranspose(octaveShift, semitoneShift - 2)}
-                >
-                  −1 tom
-                </button>
-                <button
-                  type="button"
-                  className="tone-step-btn half"
-                  onClick={() => applyTranspose(octaveShift, semitoneShift - 1)}
-                >
-                  −½
-                </button>
-
-                <div className={`tone-readout ${semitoneShift !== 0 ? 'shifted' : ''}`}>
-                  <strong>{formatSemitoneShift(semitoneShift)}</strong>
-                </div>
-
-                <button
-                  type="button"
-                  className="tone-step-btn half"
-                  onClick={() => applyTranspose(octaveShift, semitoneShift + 1)}
-                >
-                  +½
-                </button>
-                <button
-                  type="button"
-                  className="tone-step-btn"
-                  onClick={() => applyTranspose(octaveShift, semitoneShift + 2)}
-                >
-                  +1 tom
-                </button>
-              </div>
-            </div>
-
-            <div className="modal-footer">
-              {track.notes[0] && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() =>
-                    playReferenceNote(track.notes[0].midi + octaveShift * 12)
-                  }
-                >
-                  ♪ Testar tom
-                </button>
-              )}
-
-              {isTransposed && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => applyTranspose(0, 0)}
-                >
-                  ↺ Original
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="btn-primary modal-done-btn"
-                onClick={() => setTransposeMenuOpen(false)}
-              >
-                Concluir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 3: Rigor / Error Margin Menu (safe from accidental taps!) */}
-      {rigorMenuOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setRigorMenuOpen(false);
-          }}
-        >
-          <div
-            className="transpose-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Rigor e margem de erro da afinação"
-          >
-            <div className="modal-header">
-              <div>
-                <h3>Rigor da Afinação</h3>
-                <p>
-                  Margem atual: <strong>±{errorMarginPercent}%</strong> (
-                  {describeMarginLevel(errorMarginPercent)})
-                </p>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setRigorMenuOpen(false)}
-                aria-label="Fechar menu de rigor"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Níveis rápidos</span>
-              </div>
-              <div className="rigor-preset-grid">
-                {MARGIN_PRESET_CARDS.map((p) => (
-                  <button
-                    key={p.value}
-                    type="button"
-                    className={`rigor-preset-card ${errorMarginPercent === p.value ? 'active' : ''}`}
-                    onClick={() => onChangeErrorMargin(p.value)}
-                  >
-                    <div className="rigor-preset-top">
-                      <strong>{p.label}</strong>
-                      <span>{p.pct}</span>
+            {/* TAB 2: OITAVA E TOM */}
+            {settingsTab === 'transpose' && (
+              <div className="settings-tab-body">
+                <div className="modal-section">
+                  <label className="onboarding-any-octave-toggle modal-any-octave">
+                    <input
+                      type="checkbox"
+                      checked={anyOctave}
+                      onChange={(e) => onChangeAnyOctave(e.target.checked)}
+                    />
+                    <div>
+                      <strong>Oitava independente (qualquer oitava)</strong>
+                      <small>
+                        Aceita a nota certa em qualquer oitava, grave ou aguda.
+                      </small>
                     </div>
-                    <small>{p.desc}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="modal-section">
-              <div className="modal-section-head">
-                <span>Ajuste fino</span>
-                <span className="modal-key-tag">±{errorMarginPercent}%</span>
-              </div>
-
-              <div className="rigor-stepper-row">
-                <button
-                  type="button"
-                  className="tone-step-btn"
-                  disabled={errorMarginPercent <= MIN_MARGIN_PERCENT}
-                  onClick={() =>
-                    onChangeErrorMargin(
-                      Math.max(MIN_MARGIN_PERCENT, errorMarginPercent - 5),
-                    )
-                  }
-                >
-                  −5%
-                </button>
-                <div className="margin-range-wrap">
-                  <input
-                    type="range"
-                    min={MIN_MARGIN_PERCENT}
-                    max={MAX_MARGIN_PERCENT}
-                    step={5}
-                    value={errorMarginPercent}
-                    aria-label="Margem de erro em porcentagem"
-                    className="margin-range-input"
-                    onChange={(e) => onChangeErrorMargin(Number(e.target.value))}
-                  />
+                  </label>
                 </div>
-                <button
-                  type="button"
-                  className="tone-step-btn"
-                  disabled={errorMarginPercent >= MAX_MARGIN_PERCENT}
-                  onClick={() =>
-                    onChangeErrorMargin(
-                      Math.min(MAX_MARGIN_PERCENT, errorMarginPercent + 5),
-                    )
-                  }
-                >
-                  +5%
-                </button>
+
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Oitava</span>
+                    <span className="modal-key-tag">
+                      {effectiveMinNote} – {effectiveMaxNote}
+                    </span>
+                  </div>
+
+                  <div
+                    className="octave-grid"
+                    role="group"
+                    aria-label="Escolher oitava"
+                  >
+                    {OCTAVE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={anyOctave}
+                        className={`octave-opt-btn ${!anyOctave && octaveShift === opt.value ? 'active' : ''}`}
+                        onClick={() => applyTranspose(opt.value, semitoneShift)}
+                      >
+                        <strong>{opt.label}</strong>
+                        {opt.hint && <span>{opt.hint}</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Ajuste de Tom (tons e meios-tons)</span>
+                    <span className="modal-key-tag">{effectiveKeyName}</span>
+                  </div>
+
+                  <div className="tone-modal-bar">
+                    <button
+                      type="button"
+                      className="tone-step-btn"
+                      onClick={() =>
+                        applyTranspose(octaveShift, semitoneShift - 2)
+                      }
+                    >
+                      −1 tom
+                    </button>
+                    <button
+                      type="button"
+                      className="tone-step-btn half"
+                      onClick={() =>
+                        applyTranspose(octaveShift, semitoneShift - 1)
+                      }
+                    >
+                      −½
+                    </button>
+
+                    <div
+                      className={`tone-readout ${semitoneShift !== 0 ? 'shifted' : ''}`}
+                    >
+                      <strong>{formatSemitoneShift(semitoneShift)}</strong>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="tone-step-btn half"
+                      onClick={() =>
+                        applyTranspose(octaveShift, semitoneShift + 1)
+                      }
+                    >
+                      +½
+                    </button>
+                    <button
+                      type="button"
+                      className="tone-step-btn"
+                      onClick={() =>
+                        applyTranspose(octaveShift, semitoneShift + 2)
+                      }
+                    >
+                      +1 tom
+                    </button>
+                  </div>
+                </div>
+
+                <div className="modal-inline-actions">
+                  {track.notes[0] && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() =>
+                        playReferenceNote(track.notes[0].midi + octaveShift * 12)
+                      }
+                    >
+                      ♪ Testar tom
+                    </button>
+                  )}
+                  {isTransposed && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => applyTranspose(defaultOctaveShift, 0)}
+                    >
+                      ↺ Padrão
+                    </button>
+                  )}
+                </div>
               </div>
-              <p className="modal-hint-text">
-                100% equivale à fronteira com a nota vizinha. Valores menores exigem mais precisão.
-              </p>
-            </div>
+            )}
+
+            {/* TAB 3: RIGOR & GERAL */}
+            {settingsTab === 'rigor' && (
+              <div className="settings-tab-body">
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Rigor da afinação</span>
+                    <span className="modal-key-tag">
+                      ±{errorMarginPercent}% ({describeMarginLevel(errorMarginPercent)})
+                    </span>
+                  </div>
+                  <div className="rigor-preset-grid">
+                    {MARGIN_PRESET_CARDS.map((p) => (
+                      <button
+                        key={p.value}
+                        type="button"
+                        className={`rigor-preset-card ${errorMarginPercent === p.value ? 'active' : ''}`}
+                        onClick={() => onChangeErrorMargin(p.value)}
+                      >
+                        <div className="rigor-preset-top">
+                          <strong>{p.label}</strong>
+                          <span>{p.pct}</span>
+                        </div>
+                        <small>{p.desc}</small>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="rigor-stepper-row">
+                    <button
+                      type="button"
+                      className="tone-step-btn"
+                      disabled={errorMarginPercent <= MIN_MARGIN_PERCENT}
+                      onClick={() =>
+                        onChangeErrorMargin(
+                          Math.max(MIN_MARGIN_PERCENT, errorMarginPercent - 5),
+                        )
+                      }
+                    >
+                      −5%
+                    </button>
+                    <div className="margin-range-wrap">
+                      <input
+                        type="range"
+                        min={MIN_MARGIN_PERCENT}
+                        max={MAX_MARGIN_PERCENT}
+                        step={5}
+                        value={errorMarginPercent}
+                        aria-label="Margem de erro em porcentagem"
+                        className="margin-range-input"
+                        onChange={(e) =>
+                          onChangeErrorMargin(Number(e.target.value))
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="tone-step-btn"
+                      disabled={errorMarginPercent >= MAX_MARGIN_PERCENT}
+                      onClick={() =>
+                        onChangeErrorMargin(
+                          Math.min(MAX_MARGIN_PERCENT, errorMarginPercent + 5),
+                        )
+                      }
+                    >
+                      +5%
+                    </button>
+                  </div>
+                </div>
+
+                <div className="modal-section">
+                  <div className="modal-section-head">
+                    <span>Partitura e Ritmo</span>
+                  </div>
+
+                  <label className="onboarding-any-octave-toggle">
+                    <input
+                      type="checkbox"
+                      checked={showNoteLabels}
+                      onChange={(e) => setShowNoteLabels(e.target.checked)}
+                    />
+                    <div>
+                      <strong>Mostrar nomes das notas na partitura</strong>
+                      <small>
+                        Exibe o nome de cada nota abaixo da pauta durante o
+                        estudo.
+                      </small>
+                    </div>
+                  </label>
+
+                  <div className="custom-span-stepper">
+                    <span className="stepper-label">
+                      Andamento ({effectiveBpm} BPM):
+                    </span>
+                    <div className="speed-presets">
+                      {SPEED_PRESETS.map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          className={`tol-btn ${speedPercent === pct ? 'active' : ''}`}
+                          onClick={() => setSpeedPercent(pct)}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="onboarding-any-octave-toggle">
+                    <input
+                      type="checkbox"
+                      checked={metronomeEnabled}
+                      onChange={(e) => setMetronomeEnabled(e.target.checked)}
+                    />
+                    <div>
+                      <strong>Metrônomo no modo Ritmo</strong>
+                      <small>
+                        Toca o clique de marcação durante a contagem e execução.
+                      </small>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            )}
 
             <div className="modal-footer">
               <button
                 type="button"
                 className="btn-primary modal-done-btn"
-                onClick={() => setRigorMenuOpen(false)}
+                onClick={() => setSettingsMenuOpen(false)}
               >
                 Concluir
               </button>

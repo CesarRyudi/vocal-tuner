@@ -3,6 +3,8 @@ import type { ScoreNote } from '../../music/types';
 import {
   buildSuggestedSections,
   createSectionPracticeState,
+  extractSectionNotes,
+  formatPassageLabel,
   getNextPassageRange,
   stepSectionPractice,
   type SectionConfig,
@@ -239,12 +241,43 @@ describe('sectionEngine (Stage 2 sequential consistency)', () => {
 
   it('advances to the next passage preserving custom measure span (e.g. 5 measures)', () => {
     const next1 = getNextPassageRange({ startMeasure: 1, endMeasure: 5 }, 12);
-    expect(next1).toEqual({ startMeasure: 6, endMeasure: 10 });
+    expect(next1).toEqual({ startMeasure: 6, endMeasure: 10, extraEndNotes: 0 });
 
     const next2 = getNextPassageRange(next1!, 12);
-    expect(next2).toEqual({ startMeasure: 11, endMeasure: 12 });
+    expect(next2).toEqual({ startMeasure: 11, endMeasure: 12, extraEndNotes: 0 });
 
     const next3 = getNextPassageRange(next2!, 12);
     expect(next3).toBeNull();
+  });
+
+  it('extends a measure-based passage by one or more extra notes beyond endMeasure', () => {
+    const allNotes = [
+      makeNote(0, 60, 1),
+      makeNote(1, 62, 1),
+      makeNote(2, 64, 2),
+      makeNote(3, 65, 2),
+      makeNote(4, 67, 3), // Downbeat resolution in measure 3
+      makeNote(5, 69, 3),
+    ];
+
+    const base = extractSectionNotes(allNotes, { startMeasure: 1, endMeasure: 2 });
+    expect(base.map((n) => n.index)).toEqual([0, 1, 2, 3]);
+
+    const plusOne = extractSectionNotes(allNotes, {
+      startMeasure: 1,
+      endMeasure: 2,
+      extraEndNotes: 1,
+    });
+    expect(plusOne.map((n) => n.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(
+      formatPassageLabel({ startMeasure: 1, endMeasure: 2, extraEndNotes: 1 }, 4),
+    ).toBe('Comp. 1–2 (+1 nota)');
+
+    const plusMany = extractSectionNotes(allNotes, {
+      startMeasure: 1,
+      endMeasure: 2,
+      extraEndNotes: 10, // Clamps safely to end of song
+    });
+    expect(plusMany.map((n) => n.index)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 });
